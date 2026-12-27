@@ -109,9 +109,18 @@ pub fn key(path: &Path) -> String {
     if !is_secret(path) {
         return lower;
     }
-    // FNV-1a: the same on every run, which the standard library's hasher does not promise
-    let hash = lower.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
-    format!("secret:{hash:016x}")
+    format!("secret:{:016x}", hash(&lower))
+}
+
+/// FNV-1a: the same on every run, which the standard library's hasher does not promise.
+pub fn hash(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3))
+}
+
+/// The name an encrypted subtitle of `video` had, while the room is open.
+pub fn real_name(video: &Path, file: &Path) -> Option<String> {
+    let name = file.file_name()?.to_string_lossy().into_owned();
+    meta(video)?.subtitles.into_iter().find(|(disk, _)| *disk == name).map(|(_, real)| real)
 }
 
 /// The subtitle files of an encrypted film.

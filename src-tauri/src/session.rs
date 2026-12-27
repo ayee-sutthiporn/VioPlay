@@ -93,6 +93,7 @@ impl Session {
             };
             let _ = ready.send(true);
             let mut player = Player::new(engine, settings, prefs, store::load(&data.join("history.json")));
+            player.subtitle_store = Some(data.join("subtitles"));
             let clock = Instant::now();
             loop {
                 let message = rx.recv_timeout(Duration::from_millis(200));

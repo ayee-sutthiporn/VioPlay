@@ -1,4 +1,4 @@
-use crate::{history::History, language::{self, Track}, picture, playlist, settings::{Prefs, Settings}};
+use crate::{ai_subtitles, history::History, language::{self, Track}, picture, playlist, settings::{Prefs, Settings}};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -83,6 +83,10 @@ pub struct Player<E: Engine> {
     delays: (i64, i64),
     /// A subtitle file was just handed over: show the next track that appears.
     added: bool,
+    /// Where the app keeps the subtitles it made.
+    pub subtitle_store: Option<PathBuf>,
+    /// The last subtitle handed over was one of those.
+    ai_last: bool,
 }
 
 impl<E: Engine> Player<E> {
@@ -91,6 +95,7 @@ impl<E: Engine> Player<E> {
         Player {
             engine, settings, prefs, history, files: Vec::new(), current: None, chosen_from: (0, 0),
             audio_id: None, subtitle_id: -1, next_at: None, ended: false, saved_at: 0, delays: (0, 0), added: false,
+            subtitle_store: None, ai_last: false,
         }
     }
 
@@ -115,7 +120,13 @@ impl<E: Engine> Player<E> {
         self.engine.set_adjust(self.prefs.adjust);
         self.engine.set_equalizer(picture::audio_preset(&self.prefs.audio_mode));
         self.engine.set_delays(self.delays.0, self.delays.1);
-        self.engine.open(path, start, &playlist::subtitles_for(path));
+        let mut subtitles = playlist::subtitles_for(path);
+        if let Some(made) = self.subtitle_store.as_deref().and_then(|s| ai_subtitles::existing(s, path)) {
+            subtitles.push(made);
+        }
+        // the engine adds them in this order, so ours is the last track
+        self.ai_last = subtitles.last().is_some_and(|f| ai_subtitles::is_ai(path, f));
+        self.engine.open(path, start, &subtitles);
         self.engine.set_volume(self.prefs.volume, self.prefs.muted);
         self.engine.set_rate(self.prefs.rate);
     }
@@ -325,6 +336,9 @@ impl<E: Engine> Player<E> {
             Some(true) => preferred.or_else(|| subtitles.first().map(|t| t.id)).unwrap_or(-1),
             None => preferred.unwrap_or(-1),
         };
+        if self.ai_last && self.prefs.subtitles_on != Some(false) {
+            self.subtitle_id = subtitles.last().map_or(-1, |t| t.id);
+        }
         self.engine.set_subtitle(self.subtitle_id);
     }
 
@@ -619,5 +633,22 @@ mod tests {
         p.engine.time = 33_000;
         p.replace_engine(Fake::default(), 1);
         assert!(p.engine.calls.contains(&"open E1.mp4 33000".to_string()));
+    }
+
+    #[test]
+    fn an_ai_subtitle_is_chosen_unless_subtitles_are_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, film) = (dir.path().join("s"), dir.path().join("a.mp4"));
+        fs::write(&film, "film").unwrap();
+        crate::ai_subtitles::save(&store, &film, "x").unwrap();
+        for (on, expected) in [(None, "subtitle 2"), (Some(false), "subtitle -1")] {
+            let mut p = player();
+            p.subtitle_store = Some(store.clone());
+            p.prefs.subtitles_on = on;
+            p.engine.subs = vec![track(1, "tha"), track(2, "und")];
+            p.open(&film, 0);
+            p.tick(1);
+            assert_eq!(p.engine.calls.iter().rfind(|c| c.starts_with("subtitle")).unwrap(), expected);
+        }
     }
 }

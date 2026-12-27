@@ -19,3 +19,4 @@ pub mod secret;
 pub mod vault;
 pub mod srt;
 pub mod translate;
+pub mod ai_subtitles;
