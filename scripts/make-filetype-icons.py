@@ -1,4 +1,4 @@
-# Draws src-tauri/icons/filetypes/*.ico: a large play mark in the type's colour with a badge naming it. Needs Pillow.
+# Draws src-tauri/icons/filetypes/*.ico: a play mark in the type's colour, from 32 pixels up with a badge naming it. Needs Pillow.
 from pathlib import Path
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 
@@ -11,19 +11,6 @@ COLOURS = {
     "avi": ((255, 160, 67), (230, 108, 40)),
     "mov": ((38, 198, 170), (15, 148, 140)),
 }
-# Explorer's lists show 16 to 24 pixels, where a real font blurs: these letters are placed pixel by pixel
-LETTERS = {
-    "M": "#...# ##.## #.#.# #.#.# #...# #...# #...#",
-    "K": "#..# #.#. ##.. ##.. ##.. #.#. #..#",
-    "V": "#...# #...# #...# #...# .#.#. .#.#. ..#..",
-    "O": ".##. #..# #..# #..# #..# #..# .##.",
-    "P": "###. #..# #..# ###. #... #... #...",
-    "4": "..#. .##. #.#. #.#. #### ..#. ..#.",
-    "A": ".##. #..# #..# #### #..# #..# #..#",
-    "I": "### .#. .#. .#. .#. .#. ###",
-}
-
-
 def large(size, extension):
     first, second = COLOURS[extension]
     ramp = Image.linear_gradient("L").resize((BIG, BIG))
@@ -50,23 +37,14 @@ def large(size, extension):
     return image.resize((size, size), Image.Resampling.LANCZOS)
 
 
+# Explorer's lists show 16 to 24 pixels: no room for a name that looks good, so the play mark alone fills the icon
 def small(size, extension):
-    image = Image.new("RGBA", (size, size))
+    image = Image.new("RGBA", (256, 256))
     draw = ImageDraw.Draw(image)
-    top = size - 9 if size == 16 else size - 11
-    half = (top + 1) / 2
-    draw.polygon([(size * 0.25, 0), (size * 0.25, top), (size * 0.25 + half * 2.1, half - 0.5)], fill=COLOURS[extension][0])
-    draw.rounded_rectangle([0, top, size - 1, size - 1], 2, fill=BADGE)
-    glyphs = [LETTERS[c].split() for c in extension.upper()]
-    x = (size - sum(len(g[0]) for g in glyphs) - len(glyphs) + 1) // 2
-    y = top + (size - top - 7) // 2
-    for glyph in glyphs:
-        for row, line in enumerate(glyph):
-            for column, dot in enumerate(line):
-                if dot == "#":
-                    image.putpixel((x + column, y + row), WHITE)
-        x += len(glyph[0]) + 1
-    return image
+    points = [(62, 40), (62, 216), (214, 128)]
+    draw.polygon(points, fill=COLOURS[extension][0])
+    draw.line(points + points[:2], fill=COLOURS[extension][0], width=52, joint="curve")
+    return image.resize((size, size), Image.Resampling.LANCZOS)
 
 
 for extension in COLOURS:
