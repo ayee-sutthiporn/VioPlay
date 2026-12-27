@@ -28,3 +28,10 @@ export function clock(ms: number): string {
   const two = (n: number) => String(n).padStart(2, "0");
   return h ? `${h}:${two(m)}:${two(s)}` : `${m}:${two(s)}`;
 }
+
+export interface Video { path: string; title: string }
+export interface Card {
+  key: string; title: string; category: string | null; hidden: boolean; series: boolean; videos: Video[]; progress: number[];
+}
+export interface Page { folder: string; missing: boolean; cards: Card[]; error: string | null }
+export const emptyPage: Page = { folder: "", missing: false, cards: [], error: null };
