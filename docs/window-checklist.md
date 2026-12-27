@@ -13,4 +13,4 @@ Checked 2026-12-27 by script (client rectangle of the main window compared with 
 | Closing the controls window quits the app | pass |
 | No second taskbar button | pass (controls window is owned) |
 | Title bar looks active while the controls have the keyboard | pass (screenshot) |
-| Full screen | Task 7 |
+| Full screen (double click, F, Escape) | pass on the primary monitor; second monitor not tested |
