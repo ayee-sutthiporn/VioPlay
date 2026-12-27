@@ -182,6 +182,15 @@ impl<E: Engine> Player<E> {
         }
     }
 
+    /// Leaves the film: the place is remembered and nothing is loaded any more.
+    pub fn close(&mut self) {
+        self.remember();
+        self.engine.stop();
+        self.current = None;
+        self.files.clear();
+        self.next_at = None;
+    }
+
     fn apply_tracks(&mut self) {
         let audio = self.engine.audio_tracks();
         let subtitles = self.engine.subtitle_tracks();
@@ -398,5 +407,18 @@ mod tests {
         assert!(p.tick(10_000).save);
         assert_eq!(p.history.start_ms(&a, 100_000, true), 7_000);
         assert!(!p.tick(12_000).save);
+    }
+
+    #[test]
+    fn closing_remembers_the_place_and_stops() {
+        let (_dir, a, _) = folder();
+        let mut p = player();
+        p.open(&a, 0);
+        p.engine.time = 30_000;
+        p.close();
+        assert_eq!(p.history.get(&a).unwrap().position_ms, 30_000);
+        assert!(p.engine.calls.contains(&"stop".to_string()));
+        let snapshot = p.tick(100);
+        assert_eq!((snapshot.title.as_str(), snapshot.playlist.len()), ("", 0));
     }
 }

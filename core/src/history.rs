@@ -9,7 +9,7 @@ pub struct Entry {
     pub length_ms: i64,
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct History {
     files: HashMap<String, Entry>,
@@ -25,6 +25,10 @@ impl History {
         let length = if length_ms > 0 { length_ms } else { entry.length_ms };
         let finished = length > 0 && entry.position_ms as f64 >= length as f64 * RESTART_THRESHOLD;
         if !auto_resume || finished { 0 } else { entry.position_ms.max(0) }
+    }
+
+    pub fn get(&self, path: &Path) -> Option<Entry> {
+        self.files.get(&Self::key(path)).copied()
     }
 
     pub fn record(&mut self, path: &Path, position_ms: i64, length_ms: i64) {

@@ -8,6 +8,7 @@ pub struct Settings {
     pub subtitle_languages: Vec<String>,
     pub auto_resume: bool,
     pub auto_next: bool,
+    pub main_folder: Option<String>,
 }
 
 impl Default for Settings {
@@ -18,6 +19,7 @@ impl Default for Settings {
             subtitle_languages: vec!["tha".into()],
             auto_resume: true,
             auto_next: true,
+            main_folder: None,
         }
     }
 }
