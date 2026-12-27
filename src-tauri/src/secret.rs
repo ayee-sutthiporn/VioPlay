@@ -10,7 +10,7 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 use tauri::State;
-use vioplay_core::{catalog::Entry, library, playlist, secret, store};
+use vioplay_core::{ai_subtitles, catalog::Entry, library, playlist, secret, store};
 
 #[derive(Default)]
 pub struct Room(AtomicBool);
@@ -35,6 +35,8 @@ pub struct RoomState {
 fn lock_file() -> PathBuf {
     data_folder().join("secret.json")
 }
+
+    let ai_name = format!("{}.{}", Path::new(&name).file_stem().unwrap_or_default().to_string_lossy(), crate::ai_subtitles::MARKER);
 
 #[tauri::command]
 pub fn secret_state(room: State<Room>) -> RoomState {
@@ -121,7 +123,7 @@ pub async fn put_away(session: State<'_, Session>, key: String, paths: Vec<Strin
     for path in paths.iter().map(PathBuf::from) {
         session.forget_picture(&path);
         let (from, lock) = (path.clone(), lock.clone());
-        match blocking(move || secret::hide(&from, &lock)).await? {
+        match blocking(move || secret::hide(&from, made(&from).as_deref(), &lock)).await? {
             Ok(hidden) => {
                 change_catalog(|c| c.set(&path.to_string_lossy(), Entry::default()))?;
                 session.moved(path, hidden);
@@ -145,7 +147,7 @@ pub async fn encrypt(room: State<'_, Room>, session: State<'_, Session>, paths: 
     let mut failed = 0;
     for path in paths.iter().map(PathBuf::from).filter(|p| secret::is_secret(p)) {
         let (from, lock) = (path.clone(), lock.clone());
-        match blocking(move || secret::hide(&from, &lock)).await? {
+        match blocking(move || secret::hide(&from, made(&from).as_deref(), &lock)).await? {
             Ok(hidden) => session.moved(path, hidden),
             Err(_) => failed += 1,
         }
@@ -162,7 +164,22 @@ pub async fn take_out(room: State<'_, Room>, session: State<'_, Session>, paths:
     for path in paths.iter().map(PathBuf::from) {
         let from = path.clone();
         match blocking(move || secret::reveal(&from)).await? {
-            Ok(shown) => session.moved(path, shown),
+    let mut sources: Vec<(PathBuf, String, bool)> = beside
+        .into_iter()
+        .map(|file| {
+            let real = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            (file, real, keep)
+        })
+        .collect();
+    // ours is encrypted even when the others are shared with another film
+    sources.extend(ai.map(|file| (file.to_path_buf(), ai_name, false)));
+    let subtitles = sources
+        .iter()
+        .enumerate()
+        .map(|(n, (_, real, keep))| {
+            (if *keep { real.clone() } else { format!("{id}.{n}.{SUBTITLE_EXTENSION}") }, real.clone())
+        })
+        .collect();
             Err(_) => failed += 1,
         }
     }

@@ -180,16 +180,18 @@ fn shared(video: &Path) -> bool {
 }
 
 /// Encrypts a film and its subtitles under a random name. Takes a film, or one put away that was only renamed.
-pub fn hide(video: &Path, lock: &Lock) -> io::Result<PathBuf> {
-    hide_with(video, lock, vault::BLOCK)
+/// `ai` is the subtitle the app made for this film: it goes in beside the film, encrypted, and leaves the app's folder.
+pub fn hide(video: &Path, ai: Option<&Path>, lock: &Lock) -> io::Result<PathBuf> {
+    hide_with(video, ai, lock, vault::BLOCK)
 }
 
-fn hide_with(video: &Path, lock: &Lock, block: u64) -> io::Result<PathBuf> {
+fn hide_with(video: &Path, ai: Option<&Path>, lock: &Lock, block: u64) -> io::Result<PathBuf> {
     let (public, salt) = lock.seal_key().ok_or(io::ErrorKind::PermissionDenied)?;
     if !playlist::is_video(video) && !is_named(video) {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     let name = plain(video).file_name().ok_or(io::ErrorKind::InvalidInput)?.to_string_lossy().into_owned();
+    let ai_name = format!("{}.{}", Path::new(&name).file_stem().unwrap_or_default().to_string_lossy(), crate::ai_subtitles::MARKER);
     if is_named(video) {
         vault::recover(video)?;
     }
@@ -205,21 +207,27 @@ fn hide_with(video: &Path, lock: &Lock, block: u64) -> io::Result<PathBuf> {
         rename(video, &named)?;
     }
     let id = hex(vault::random());
-    let subtitles = beside
+    let mut sources: Vec<(PathBuf, String, bool)> = beside
+        .into_iter()
+        .map(|file| {
+            let real = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            (file, real, keep)
+        })
+        .collect();
+    // ours is encrypted even when the others are shared with another film
+    sources.extend(ai.map(|file| (file.to_path_buf(), ai_name, false)));
+    let subtitles = sources
         .iter()
         .enumerate()
-        .map(|(n, file)| {
-            let real = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            (if keep { real.clone() } else { format!("{id}.{n}.{SUBTITLE_EXTENSION}") }, real)
-        })
+        .map(|(n, (_, real, keep))| (if *keep { real.clone() } else { format!("{id}.{n}.{SUBTITLE_EXTENSION}") }, real.clone()))
         .collect();
     let meta = Meta::new(name, subtitles, block);
     let sealed = (|| {
-        for (n, (file, (disk, real))) in beside.iter().zip(&meta.subtitles).enumerate() {
+        for (n, ((file, ..), (disk, real))) in sources.iter().zip(&meta.subtitles).enumerate() {
             if disk != real {
                 let mut data = fs::read(file)?;
                 meta.apply_subtitle(n, &mut data);
-                write_new(&file.with_file_name(disk), &data)?;
+                write_new(&named.with_file_name(disk), &data)?;
             }
         }
         vault::seal(&named, &meta, &public, &salt)
@@ -236,7 +244,7 @@ fn hide_with(video: &Path, lock: &Lock, block: u64) -> io::Result<PathBuf> {
         }
         return Err(error);
     }
-    for (file, (disk, real)) in beside.iter().zip(&meta.subtitles) {
+    for ((file, ..), (disk, real)) in sources.iter().zip(&meta.subtitles) {
         if disk != real {
             fs::remove_file(file)?;
         }
@@ -367,12 +375,12 @@ mod tests {
         fs::write(at("Film.th.srt"), "words of the film").unwrap();
         fs::write(at("Old.mkv.vpd"), &film).unwrap();
         let mut lock = Lock::default();
-        assert!(hide_with(&at("Film.mp4"), &lock, 64).is_err());
+        assert!(hide_with(&at("Film.mp4"), None, &lock, 64).is_err());
         assert!(at("Film.mp4").exists());
         assert!(lock.set("open sesame") && lock.can_seal());
 
         // putting away needs no open room
-        let hidden = hide_with(&at("Film.mp4"), &lock, 64).unwrap();
+        let hidden = hide_with(&at("Film.mp4"), None, &lock, 64).unwrap();
         assert!(is_secret(&hidden) && hidden.exists() && !at("Film.mp4").exists() && !at("Film.th.srt").exists());
         let names: Vec<String> = fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         assert!(!names.iter().any(|n| n.contains("Film")), "{names:?}");
@@ -401,10 +409,17 @@ mod tests {
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3);
 
         // one put away before there was encryption
-        let sealed = hide_with(&at("Old.mkv.vpd"), &lock, 64).unwrap();
+        let sealed = hide_with(&at("Old.mkv.vpd"), None, &lock, 64).unwrap();
         assert!(!at("Old.mkv.vpd").exists() && vault::trailer(&sealed).is_some());
         assert_eq!(reveal(&sealed).unwrap(), at("Old.mkv"));
         assert_eq!(fs::read(at("Old.mkv")).unwrap(), film);
+
+        fs::write(at("made.srt"), "machine").unwrap();
+        let hidden = hide_with(&at("Film.mp4"), Some(&at("made.srt")), &lock, 64).unwrap();
+        let carried = playlist::subtitles_for(&hidden);
+        assert_eq!(real_name(&hidden, carried.last().unwrap()).unwrap(), "Film.vioplay-ai.th.srt");
+        reveal(&hidden).unwrap();
+        assert_eq!(fs::read_to_string(at("Film.vioplay-ai.th.srt")).unwrap(), "machine");
         shut_room();
     }
 
@@ -419,9 +434,9 @@ mod tests {
         fs::write(at("a.srt"), "subtitle").unwrap();
         let mut lock = Lock::default();
         assert!(lock.set("1234"));
-        hide_with(&at("a.mp4"), &lock, 64).unwrap();
+        hide_with(&at("a.mp4"), None, &lock, 64).unwrap();
         assert_eq!(fs::read_to_string(at("a.srt")).unwrap(), "subtitle");
-        assert!(hide_with(&at("a.srt"), &lock, 64).is_err());
+        assert!(hide_with(&at("a.srt"), None, &lock, 64).is_err());
     }
 
     #[test]
@@ -437,5 +452,24 @@ mod tests {
         // a lock from before encryption
         loaded.public = None;
         assert!(!loaded.can_seal() && !loaded.upgrade("wrong") && loaded.upgrade("รหัสลับ") && loaded.can_seal());
+    }
+
+    #[test]
+    fn an_ai_subtitle_goes_in_encrypted_and_stays_if_that_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        fs::write(at("Film.mp4"), "film").unwrap();
+        fs::write(at("made.srt"), "words from the machine").unwrap();
+        let mut lock = Lock::default();
+        assert!(hide_with(&at("Film.mp4"), Some(&at("made.srt")), &lock, 64).is_err());
+        assert!(at("made.srt").exists());
+        assert!(lock.set("1234"));
+        hide_with(&at("Film.mp4"), Some(&at("made.srt")), &lock, 64).unwrap();
+        assert!(!at("made.srt").exists());
+        for entry in fs::read_dir(dir.path()).unwrap() {
+            let entry = entry.unwrap();
+            assert!(!entry.file_name().to_string_lossy().contains("Film"));
+            assert!(!fs::read(entry.path()).unwrap().windows(9).any(|w| w == b"words fro"));
+        }
     }
 }
