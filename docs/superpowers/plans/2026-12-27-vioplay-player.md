@@ -1168,7 +1168,7 @@ Note: `open` calls `remember()` before switching, so after `Ended` the finished 
 
 **Interfaces:**
 - Consumes: `vioplay_core::player::{Engine, State, Status}`, `vioplay_core::language::Track`.
-- Produces: `VlcEngine::new(folder: &Path, hwnd: isize, extra_args: &[&str]) -> Result<VlcEngine, String>` (`hwnd == 0` = no window); `VlcEngine::duration_ms(&self, path: &Path) -> Option<i64>`.
+- Produces: `VlcEngine::new(folder: &Path, hwnd: isize, extra_args: &[&str]) -> Result<VlcEngine, String>` (`hwnd == 0` = no window, for `duration_ms` only; VLC's dummy video output crashes, so the engine test draws into a hidden window); `VlcEngine::duration_ms(&self, path: &Path) -> Option<i64>`.
 
 `vlc/Cargo.toml`
 ```toml

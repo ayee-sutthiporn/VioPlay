@@ -1,0 +1,66 @@
+use std::{path::{Path, PathBuf}, process::Command, thread::sleep, time::{Duration, Instant}};
+use vioplay_core::player::{Engine, State};
+use vioplay_vlc::VlcEngine;
+use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+fn libvlc() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../vendor/libvlc")
+}
+
+fn make_video(dir: &Path) -> PathBuf {
+    std::fs::write(dir.join("in.srt"), "1\n00:00:00,000 --> 00:00:20,000\nhello\n").unwrap();
+    let out = dir.join("test clip ทดสอบ.mkv");
+    let status = Command::new("ffmpeg")
+        .args(["-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25", "-f", "lavfi", "-i", "sine", "-i"])
+        .arg(dir.join("in.srt"))
+        .args(["-t", "20", "-map", "0:v", "-map", "1:a", "-map", "2", "-c:v", "libx264", "-preset", "ultrafast",
+               "-c:a", "aac", "-c:s", "srt", "-metadata:s:a:0", "language=tha", "-metadata:s:s:0", "language=tha"])
+        .arg(&out)
+        .status()
+        .expect("ffmpeg");
+    assert!(status.success());
+    out
+}
+
+/// A window that is never shown, pumping messages on its own thread as the app's main window does.
+fn hidden_window() -> isize {
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || unsafe {
+        let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+        let window = CreateWindowExW(
+            0, class.as_ptr(), std::ptr::null(), WS_POPUP, 0, 0, 320, 180,
+            std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null(),
+        );
+        send.send(window as isize).unwrap();
+        let mut message = std::mem::zeroed::<MSG>();
+        while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {
+            DispatchMessageW(&message);
+        }
+    });
+    receive.recv().unwrap()
+}
+
+fn wait(mut done: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !done() {
+        assert!(start.elapsed() < Duration::from_secs(10), "timed out");
+        sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn plays_from_a_start_time_with_tagged_tracks_and_seeks() {
+    let dir = tempfile::tempdir().unwrap();
+    let video = make_video(dir.path());
+    let mut engine = VlcEngine::new(&libvlc(), hidden_window(), &["--aout=dummy"]).unwrap();
+
+    assert!((19_000..=21_000).contains(&engine.duration_ms(&video).unwrap()));
+    engine.open(&video, 8_000, &[]);
+    wait(|| engine.status().state == State::Playing && engine.status().time_ms >= 8_000);
+    wait(|| !engine.audio_tracks().is_empty() && !engine.subtitle_tracks().is_empty());
+    assert_eq!(engine.audio_tracks()[0].language.as_deref(), Some("tha"));
+    engine.seek(15_000);
+    wait(|| engine.status().time_ms >= 15_000);
+    wait(|| engine.status().state == State::Ended);
+    engine.stop();
+}
