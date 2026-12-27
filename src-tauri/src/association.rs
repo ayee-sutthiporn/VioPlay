@@ -36,10 +36,15 @@ fn redraw() {
     unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED as i32, SHCNF_IDLIST, std::ptr::null(), std::ptr::null()) };
 }
 
-/// At start: an app already offered to Windows brings its file icons up to date.
+/// At start: an app already offered to Windows brings what Explorer shows of its files up to date.
 pub fn refresh_icons() {
-    if association_state() && write_icons(&data_folder().join("icons")).unwrap_or(false) {
-        redraw();
+    if association_state() {
+        let icons = write_icons(&data_folder().join("icons")).unwrap_or(false);
+        // no paths are written here, so another data folder cannot leak into the registry
+        let _ = association::plain_thumbnails(association::SOFTWARE);
+        if icons {
+            redraw();
+        }
     }
 }
 

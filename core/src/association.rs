@@ -44,7 +44,21 @@ pub fn register(root: &str, exe: &Path, icons: &Path) -> io::Result<()> {
         types.set_value(format!(".{x}"), &id(x))?;
         user.create_subkey(format!(r"{root}\Classes\.{x}\OpenWithProgids"))?.0.set_value(id(x), &"")?;
     }
+    plain_thumbnails(root)?;
     user.create_subkey(format!(r"{root}\RegisteredApplications"))?.0.set_value(APP, &capabilities)
+}
+
+/// Thumbnails of our types are shown bare: without the film-strip border and the little icon Explorer puts on videos.
+/// Types that are not registered are left alone.
+pub fn plain_thumbnails(root: &str) -> io::Result<()> {
+    let user = RegKey::predef(HKEY_CURRENT_USER);
+    for x in EXTENSIONS {
+        if let Ok(kind) = user.open_subkey_with_flags(format!(r"{root}\Classes\{}", id(x)), KEY_SET_VALUE) {
+            kind.set_value("Treatment", &0u32)?;
+            kind.set_value("TypeOverlay", &"")?;
+        }
+    }
+    Ok(())
 }
 
 pub fn unregister(root: &str) -> io::Result<()> {
@@ -85,6 +99,10 @@ mod tests {
         assert!(!registered(&root, Path::new(r"C:\elsewhere\vioplay.exe")));
         let command: String = user.open_subkey(format!(r"{root}\Classes\VioPlay.mkv\shell\open\command")).unwrap().get_value("").unwrap();
         assert_eq!(command, "\"C:\\app\\vioplay.exe\" \"%1\"");
+        let kind = user.open_subkey(format!(r"{root}\Classes\VioPlay.mkv")).unwrap();
+        assert_eq!(kind.get_value::<u32, _>("Treatment").unwrap(), 0);
+        assert_eq!(kind.get_value::<String, _>("TypeOverlay").unwrap(), "");
+        drop(kind);
 
         unregister(&root).unwrap();
         assert!(!registered(&root, exe));
