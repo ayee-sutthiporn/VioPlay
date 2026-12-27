@@ -1,9 +1,16 @@
-# Draws src-tauri/icons/filetypes/*.ico: the logo's play mark over the extension. Needs Pillow.
+# Draws src-tauri/icons/filetypes/*.ico: a large play mark in the type's colour with a badge naming it. Needs Pillow.
 from pathlib import Path
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 OUT = Path(__file__).resolve().parent.parent / "src-tauri" / "icons" / "filetypes"
-BAND, PAGE, EDGE = (37, 119, 214, 255), (245, 245, 250, 255), (165, 165, 180, 255)
+BIG = 1024  # drawn at this size, then scaled down
+BADGE, WHITE = (28, 25, 52, 255), (255, 255, 255, 255)
+COLOURS = {
+    "mp4": ((139, 92, 255), (98, 60, 220)),
+    "mkv": ((59, 150, 255), (35, 100, 220)),
+    "avi": ((255, 160, 67), (230, 108, 40)),
+    "mov": ((38, 198, 170), (15, 148, 140)),
+}
 # Explorer's lists show 16 to 24 pixels, where a real font blurs: these letters are placed pixel by pixel
 LETTERS = {
     "M": "#...# ##.## #.#.# #.#.# #...# #...# #...#",
@@ -17,56 +24,51 @@ LETTERS = {
 }
 
 
-def mark(size):
-    """The play triangle of logo.svg, on its own."""
-    big = size * 8
-    shape = Image.new("L", (big, big), 0)
-    draw = ImageDraw.Draw(shape)
-    points = [(big * 0.19, big * 0.11), (big * 0.19, big * 0.89), (big * 0.88, big * 0.5)]
-    width = big * 0.16
-    draw.polygon(points, fill=255)
-    draw.line(points + points[:1], fill=255, width=int(width), joint="curve")
-    for x, y in points:
-        draw.ellipse([x - width / 2, y - width / 2, x + width / 2, y + width / 2], fill=255)
-    ramp = Image.linear_gradient("L").resize((big, big))
+def large(size, extension):
+    first, second = COLOURS[extension]
+    ramp = Image.linear_gradient("L").resize((BIG, BIG))
     across = ImageChops.add(ramp, ramp.transpose(Image.Transpose.ROTATE_90).transpose(Image.Transpose.FLIP_LEFT_RIGHT), 2)
-    colour = Image.composite(Image.new("RGBA", (big, big), (79, 140, 255, 255)), Image.new("RGBA", (big, big), (124, 92, 255, 255)), across)
-    colour.putalpha(shape)
-    return colour.resize((size, size), Image.Resampling.LANCZOS)
+    fill = Image.composite(Image.new("RGBA", (BIG, BIG), second + (255,)), Image.new("RGBA", (BIG, BIG), first + (255,)), across)
+
+    # the play triangle, its corners rounded by a thick joined outline
+    mark = Image.new("L", (BIG, BIG), 0)
+    draw = ImageDraw.Draw(mark)
+    height, round_by = 880, 97
+    left, right = 512 - height * 0.86 * 0.40, 512 + height * 0.86 * 0.56 - round_by
+    points = [(left, 460 - height / 2 + round_by), (left, 460 + height / 2 - round_by), (right, 460)]
+    draw.polygon(points, fill=255)
+    draw.line(points + points[:2], fill=255, width=round_by * 2, joint="curve")
+    # a clear gap around the badge
+    draw.rounded_rectangle([196, 610, 1024, 1024], 190, fill=0)
+
+    image = Image.new("RGBA", (BIG, BIG))
+    image.paste(fill, (0, 0), mark)
+    draw = ImageDraw.Draw(image)
+    draw.rounded_rectangle([236, 650, 1008, 990], 150, fill=BADGE)
+    font = ImageFont.truetype("C:/Windows/Fonts/seguibl.ttf", 245)
+    draw.text((622, 818), extension.upper(), font=font, fill=WHITE, anchor="mm")
+    return image.resize((size, size), Image.Resampling.LANCZOS)
 
 
-def small(size, word):
+def small(size, extension):
     image = Image.new("RGBA", (size, size))
     draw = ImageDraw.Draw(image)
     top = size - 9 if size == 16 else size - 11
-    image.alpha_composite(mark(top), ((size - top) // 2, 0))
-    draw.rectangle([0, top, size - 1, size - 1], fill=BAND)
-    glyphs = [LETTERS[c].split() for c in word]
+    half = (top + 1) / 2
+    draw.polygon([(size * 0.25, 0), (size * 0.25, top), (size * 0.25 + half * 2.1, half - 0.5)], fill=COLOURS[extension][0])
+    draw.rounded_rectangle([0, top, size - 1, size - 1], 2, fill=BADGE)
+    glyphs = [LETTERS[c].split() for c in extension.upper()]
     x = (size - sum(len(g[0]) for g in glyphs) - len(glyphs) + 1) // 2
     y = top + (size - top - 7) // 2
     for glyph in glyphs:
         for row, line in enumerate(glyph):
             for column, dot in enumerate(line):
                 if dot == "#":
-                    image.putpixel((x + column, y + row), (255, 255, 255, 255))
+                    image.putpixel((x + column, y + row), WHITE)
         x += len(glyph[0]) + 1
     return image
 
 
-def large(size, word):
-    big = size * 4
-    image = Image.new("RGBA", (big, big))
-    draw = ImageDraw.Draw(image)
-    draw.rounded_rectangle([big * 0.11, 0, big * 0.89, big * 0.98], radius=big * 0.07, fill=PAGE, outline=EDGE, width=max(4, big // 100))
-    side = int(big * 0.46)
-    image.alpha_composite(mark(side), ((big - side) // 2 + int(big * 0.03), int(big * 0.09)))
-    draw.rounded_rectangle([0, big * 0.57, big - 1, big * 0.91], radius=big * 0.06, fill=BAND)
-    font = ImageFont.truetype("C:/Windows/Fonts/arialbd.ttf", int(big * 0.31))
-    draw.text((big / 2, big * 0.745), word, font=font, fill="white", anchor="mm")
-    return image.resize((size, size), Image.Resampling.LANCZOS)
-
-
-for extension in ["mp4", "mkv", "avi", "mov"]:
-    word = extension.upper()
-    images = [small(s, word) for s in (16, 20, 24)] + [large(s, word) for s in (32, 40, 48, 64, 128, 256)]
+for extension in COLOURS:
+    images = [small(s, extension) for s in (16, 20, 24)] + [large(s, extension) for s in (32, 40, 48, 64, 128, 256)]
     images[-1].save(OUT / f"{extension}.ico", sizes=[i.size for i in images], append_images=images[:-1])
