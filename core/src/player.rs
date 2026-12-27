@@ -54,7 +54,8 @@ pub struct Player<E: Engine> {
     pub history: History,
     files: Vec<PathBuf>,
     current: Option<PathBuf>,
-    tracks_applied: bool,
+    /// How many audio and subtitle tracks the last choice was made from: subtitle files turn up late.
+    chosen_from: (usize, usize),
     audio_id: Option<i32>,
     subtitle_id: i32,
     next_at: Option<u64>,
@@ -66,7 +67,7 @@ impl<E: Engine> Player<E> {
     pub fn new(engine: E, settings: Settings, mut prefs: Prefs, history: History) -> Self {
         prefs.clamp();
         Player {
-            engine, settings, prefs, history, files: Vec::new(), current: None, tracks_applied: false,
+            engine, settings, prefs, history, files: Vec::new(), current: None, chosen_from: (0, 0),
             audio_id: None, subtitle_id: -1, next_at: None, ended: false, saved_at: 0,
         }
     }
@@ -76,7 +77,7 @@ impl<E: Engine> Player<E> {
         self.files = playlist::videos_beside(path);
         let start = self.history.start_ms(path, 0, self.settings.auto_resume);
         self.current = Some(path.to_path_buf());
-        self.tracks_applied = false;
+        self.chosen_from = (0, 0);
         self.audio_id = None;
         self.subtitle_id = -1;
         self.next_at = None;
@@ -184,10 +185,10 @@ impl<E: Engine> Player<E> {
     fn apply_tracks(&mut self) {
         let audio = self.engine.audio_tracks();
         let subtitles = self.engine.subtitle_tracks();
-        if audio.is_empty() && subtitles.is_empty() {
-            return; // not known yet
+        if (audio.len(), subtitles.len()) == self.chosen_from {
+            return;
         }
-        self.tracks_applied = true;
+        self.chosen_from = (audio.len(), subtitles.len());
         let remembered: Vec<String> = self.prefs.audio_language.iter().cloned().collect();
         let id = language::choose(&audio, &remembered)
             .or_else(|| language::choose(&audio, &self.settings.audio_languages))
@@ -210,7 +211,7 @@ impl<E: Engine> Player<E> {
 
     pub fn tick(&mut self, now_ms: u64) -> Snapshot {
         let status = self.engine.status();
-        if !self.tracks_applied && status.state == State::Playing {
+        if status.state == State::Playing {
             self.apply_tracks();
         }
 
@@ -321,6 +322,17 @@ mod tests {
         p.tick(300);
         assert_eq!(p.engine.calls.iter().filter(|c| *c == "audio 2").count(), 1);
         assert!(p.engine.calls.contains(&"subtitle 3".to_string()));
+    }
+
+    #[test]
+    fn picks_a_subtitle_file_that_appears_after_the_other_tracks() {
+        let (_dir, a, _) = folder();
+        let mut p = player();
+        p.engine.audio = vec![track(1, "tha")];
+        p.open(&a, 0);
+        p.tick(100);
+        p.engine.subs = vec![track(3, "tha")];
+        assert_eq!(p.tick(200).subtitle_id, 3);
     }
 
     #[test]

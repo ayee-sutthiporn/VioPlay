@@ -64,3 +64,32 @@ fn plays_from_a_start_time_with_tagged_tracks_and_seeks() {
     wait(|| engine.status().state == State::Ended);
     engine.stop();
 }
+
+#[test]
+fn opens_a_path_written_with_forward_slashes() {
+    let dir = tempfile::tempdir().unwrap();
+    let video = PathBuf::from(make_video(dir.path()).to_string_lossy().replace('\\', "/"));
+    let subtitle = PathBuf::from(dir.path().join("in.srt").to_string_lossy().replace('\\', "/"));
+    let mut engine = VlcEngine::new(&libvlc(), hidden_window(), &["--aout=dummy"]).unwrap();
+
+    assert!(engine.duration_ms(&video).is_some(), "length not read");
+    engine.open(&video, 0, &[subtitle]);
+    wait(|| engine.status().state == State::Playing && engine.status().time_ms > 0);
+    // one track in the file, one from the file beside it
+    wait(|| {
+        engine.status();
+        engine.subtitle_tracks().len() == 2
+    });
+    engine.stop();
+}
+
+#[test]
+fn a_file_that_is_not_a_video_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let broken = dir.path().join("broken.mp4");
+    std::fs::write(&broken, "not a video").unwrap();
+    let mut engine = VlcEngine::new(&libvlc(), hidden_window(), &["--aout=dummy"]).unwrap();
+    engine.open(&broken, 0, &[]);
+    wait(|| engine.status().state == State::Failed);
+    engine.stop();
+}

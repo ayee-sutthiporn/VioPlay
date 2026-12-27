@@ -67,14 +67,16 @@ pub struct VlcEngine {
     volume: (u8, bool),
     rate: f32,
     just_opened: bool,
+    played: bool,
     _libraries: [Library; 2],
 }
 
 // Used from one thread at a time: the app keeps it on the player thread.
 unsafe impl Send for VlcEngine {}
 
+/// libVLC on Windows does not open a path written with `/`.
 fn c_path(path: &Path) -> CString {
-    CString::new(path.to_string_lossy().as_bytes()).unwrap_or_default()
+    CString::new(path.to_string_lossy().replace('/', "\\")).unwrap_or_default()
 }
 
 unsafe fn text(value: *const c_char) -> Option<String> {
@@ -98,7 +100,7 @@ impl VlcEngine {
             if hwnd != 0 {
                 (api.libvlc_media_player_set_hwnd)(player, hwnd as P);
             }
-            Ok(VlcEngine { api, instance, player, subtitles: Vec::new(), volume: (100, false), rate: 1.0, just_opened: false, _libraries: [library, core] })
+            Ok(VlcEngine { api, instance, player, subtitles: Vec::new(), volume: (100, false), rate: 1.0, just_opened: false, played: false, _libraries: [library, core] })
         }
     }
 
@@ -182,6 +184,7 @@ impl Engine for VlcEngine {
         }
         self.subtitles = subtitles.to_vec(); // added once playback has started
         self.just_opened = true;
+        self.played = false;
     }
 
     fn set_paused(&mut self, paused: bool) {
@@ -250,13 +253,16 @@ impl Engine for VlcEngine {
             self.set_volume(percent, muted);
             self.set_rate(rate);
         }
-        unsafe {
-            Status {
-                state,
-                time_ms: (self.api.libvlc_media_player_get_time)(self.player).max(0),
-                length_ms: (self.api.libvlc_media_player_get_length)(self.player).max(0),
-            }
-        }
+        self.played |= state == State::Playing;
+        let (time_ms, length_ms) = unsafe {
+            (
+                (self.api.libvlc_media_player_get_time)(self.player).max(0),
+                (self.api.libvlc_media_player_get_length)(self.player).max(0),
+            )
+        };
+        // libVLC calls a file it could not read "ended", not "error"
+        let state = if state == State::Ended && !self.played && length_ms == 0 { State::Failed } else { state };
+        Status { state, time_ms, length_ms }
     }
 }
 
