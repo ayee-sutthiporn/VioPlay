@@ -32,6 +32,7 @@ struct Progress {
     done: usize,
     total: usize,
     finished: bool,
+    cancelled: bool,
     error: Option<String>,
 }
 
@@ -142,7 +143,8 @@ pub fn subtitle_start(app: AppHandle, session: State<Session>, jobs: State<Jobs>
         if let Ok(mut slot) = running.lock() {
             *slot = None;
         }
-        tell(Progress { finished: true, error: done.err().and_then(|f| message(f, remote)), ..Progress::default() });
+        let cancelled = done == Err(Failure::Stopped);
+        tell(Progress { finished: true, cancelled, error: done.err().and_then(|f| message(f, remote)), ..Progress::default() });
     });
     Ok(())
 }
