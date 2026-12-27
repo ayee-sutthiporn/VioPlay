@@ -23,6 +23,9 @@
     ai: settings.ai_enabled,
     endpoint: settings.ai_endpoint,
     model: settings.ai_model ?? "",
+    translator: settings.translator,
+    ollama: settings.subtitle_ollama_model ?? "",
+    claude: settings.subtitle_claude_model,
   });
   let models = $state<string[]>([]);
   let modelNote = $state("");
@@ -66,6 +69,9 @@
       ai_enabled: draft.ai,
       ai_endpoint: draft.endpoint.trim() || "http://localhost:11434",
       ai_model: draft.model.trim() || null,
+      translator: draft.translator,
+      subtitle_ollama_model: draft.ollama.trim() || null,
+      subtitle_claude_model: draft.claude.trim() || "sonnet",
     };
     send("set_settings", { settings: saved });
     if (associated !== associatedBefore) send("set_association", { on: associated });
@@ -108,6 +114,17 @@
     <label>เลือกจากที่พบ<select bind:value={draft.model}>
       {#each models as model}<option value={model}>{model}</option>{/each}
     </select></label>
+  {/if}
+  <h3>ทำซับไทยด้วย AI</h3>
+  <label>ผู้แปล<select bind:value={draft.translator}>
+    <option value="ollama">Ollama (ในเครื่องนี้)</option>
+    <option value="claude">Claude CLI</option>
+  </select></label>
+  {#if draft.translator === "claude"}
+    <label>โมเดล Claude<input type="text" bind:value={draft.claude} /></label>
+    <p class="hint">ข้อความในซับจะถูกส่งไปที่ Anthropic และใช้โควตาบัญชีของคุณ ไม่ส่งชื่อไฟล์</p>
+  {:else}
+    <label>โมเดล Ollama สำหรับแปล<input type="text" list="models" bind:value={draft.ollama} /></label>
   {/if}
   <div class="buttons">
     <button onclick={() => onClose(null)}>ปิด</button>

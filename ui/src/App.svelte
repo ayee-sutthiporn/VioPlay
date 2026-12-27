@@ -19,6 +19,7 @@
     max_volume: 100, hardware_decoding: "auto", subtitle_font: "Leelawadee UI", subtitle_size: 100, subtitle_color: "#FFFFFF",
     subtitle_outline_color: "#000000", subtitle_outline: 2, subtitle_margin: 40, audio_device: null, passthrough: false,
     ai_enabled: false, ai_endpoint: "http://localhost:11434", ai_model: null,
+    translator: "ollama", subtitle_ollama_model: null, subtitle_claude_model: "sonnet",
   });
   let showSettings = $state(false);
   let showPicture = $state(false);

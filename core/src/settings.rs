@@ -24,6 +24,10 @@ pub struct Settings {
     pub ai_enabled: bool,
     pub ai_endpoint: String,
     pub ai_model: Option<String>,
+    /// "ollama" or "claude": who translates subtitles.
+    pub translator: String,
+    pub subtitle_ollama_model: Option<String>,
+    pub subtitle_claude_model: String,
 }
 
 impl Default for Settings {
@@ -48,6 +52,9 @@ impl Default for Settings {
             ai_enabled: false,
             ai_endpoint: "http://localhost:11434".into(),
             ai_model: None,
+            translator: "ollama".into(),
+            subtitle_ollama_model: None,
+            subtitle_claude_model: "sonnet".into(),
         }
     }
 }
@@ -98,6 +105,12 @@ impl Settings {
         }
         if self.subtitle_font.trim().is_empty() {
             self.subtitle_font = "Leelawadee UI".into();
+        }
+        if self.translator != "claude" {
+            self.translator = "ollama".into();
+        }
+        if self.subtitle_claude_model.trim().is_empty() || self.subtitle_claude_model.starts_with('-') {
+            self.subtitle_claude_model = "sonnet".into();
         }
     }
 }
@@ -158,5 +171,12 @@ mod tests {
         let mut p = Prefs { volume: 250, rate: 9.0, playlist_width: 5.0, ..Prefs::default() };
         p.clamp();
         assert_eq!((p.volume, p.rate, p.playlist_width), (200, 2.0, 240.0));
+    }
+
+    #[test]
+    fn an_unknown_translator_becomes_the_local_one() {
+        let mut s = Settings { translator: "x".into(), subtitle_claude_model: " ".into(), ..Settings::default() };
+        s.clamp();
+        assert_eq!((s.translator.as_str(), s.subtitle_claude_model.as_str()), ("ollama", "sonnet"));
     }
 }
