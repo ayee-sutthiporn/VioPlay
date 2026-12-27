@@ -36,7 +36,15 @@ fn lock_file() -> PathBuf {
     data_folder().join("secret.json")
 }
 
-    let ai_name = format!("{}.{}", Path::new(&name).file_stem().unwrap_or_default().to_string_lossy(), crate::ai_subtitles::MARKER);
+fn subtitle_store() -> PathBuf {
+    data_folder().join("subtitles")
+}
+
+/// The AI subtitle kept for a film put away or about to be. A film only renamed was known by its plain name.
+fn made(video: &Path) -> Option<PathBuf> {
+    let size = std::fs::metadata(video).ok()?.len();
+    Some(ai_subtitles::file(&subtitle_store(), &secret::plain(video), size)).filter(|p| p.is_file())
+}
 
 #[tauri::command]
 pub fn secret_state(room: State<Room>) -> RoomState {
@@ -117,10 +125,16 @@ fn sealing_lock() -> Result<secret::Lock, String> {
 
 /// Encrypts the films, then takes what the app knew about them off the main page. No password is asked for.
 #[tauri::command]
-pub async fn put_away(session: State<'_, Session>, key: String, paths: Vec<String>) -> Result<(), String> {
+pub async fn put_away(
+    session: State<'_, Session>,
+    jobs: State<'_, crate::subtitles::Jobs>,
+    key: String,
+    paths: Vec<String>,
+) -> Result<(), String> {
     let lock = std::sync::Arc::new(sealing_lock()?);
     let mut failed = 0;
     for path in paths.iter().map(PathBuf::from) {
+        jobs.stop(Some(&path));
         session.forget_picture(&path);
         let (from, lock) = (path.clone(), lock.clone());
         match blocking(move || secret::hide(&from, made(&from).as_deref(), &lock)).await? {
@@ -164,22 +178,16 @@ pub async fn take_out(room: State<'_, Room>, session: State<'_, Session>, paths:
     for path in paths.iter().map(PathBuf::from) {
         let from = path.clone();
         match blocking(move || secret::reveal(&from)).await? {
-    let mut sources: Vec<(PathBuf, String, bool)> = beside
-        .into_iter()
-        .map(|file| {
-            let real = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            (file, real, keep)
-        })
-        .collect();
-    // ours is encrypted even when the others are shared with another film
-    sources.extend(ai.map(|file| (file.to_path_buf(), ai_name, false)));
-    let subtitles = sources
-        .iter()
-        .enumerate()
-        .map(|(n, (_, real, keep))| {
-            (if *keep { real.clone() } else { format!("{id}.{n}.{SUBTITLE_EXTENSION}") }, real.clone())
-        })
-        .collect();
+            Ok(shown) => {
+                // it came out beside the film: take it back into the app's folder
+                let beside = shown.with_file_name(format!("{}.{}", playlist::title(&shown), ai_subtitles::MARKER));
+                if let Ok(text) = std::fs::read_to_string(&beside) {
+                    if ai_subtitles::save(&subtitle_store(), &shown, &text).is_ok() {
+                        let _ = std::fs::remove_file(&beside);
+                    }
+                }
+                session.moved(path, shown)
+            }
             Err(_) => failed += 1,
         }
     }

@@ -6,6 +6,7 @@ mod library;
 mod pictures;
 mod secret;
 mod session;
+mod subtitles;
 mod windows;
 
 use tauri::{Emitter, Manager};
@@ -29,6 +30,9 @@ fn main() {
             app.manage(session::Session::start(app.handle().clone(), video));
             app.manage(pictures::Pictures::default());
             app.manage(secret::Room::default());
+            app.manage(subtitles::Jobs::default());
+            // what a job left behind when the app was killed
+            let _ = std::fs::remove_dir_all(subtitles::temp());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -41,7 +45,8 @@ fn main() {
             session::delay_subtitle, session::delay_audio, session::set_aspect, session::set_picture_mode, session::set_adjust,
             session::set_audio_mode, session::add_subtitle, session::audio_devices, library::set_card, library::card_entry,
             secret::secret_state, secret::secret_unlock, secret::secret_lock, secret::secret_cards, secret::put_away,
-            secret::take_out, secret::encrypt, ai::ai_sort, ai::ai_name, ai::ai_models, association::association_state, association::set_association
+            secret::take_out, secret::encrypt, ai::ai_sort, ai::ai_name, ai::ai_models, association::association_state, association::set_association, subtitles::subtitle_sources, subtitles::subtitle_start, subtitles::subtitle_cancel,
+            subtitles::subtitle_exists, subtitles::subtitle_delete
         ])
         .run(tauri::generate_context!())
         .expect("error while running VioPlay");

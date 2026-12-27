@@ -63,6 +63,10 @@ fn keep_title_active(main: isize, controls: &WebviewWindow) {
 }
 
 fn quit(app: &AppHandle) {
+    // a job must not leave ffmpeg or claude running, nor its files behind
+    if let Some(jobs) = app.try_state::<crate::subtitles::Jobs>() {
+        jobs.stop(None);
+    }
     if let Some(session) = app.try_state::<crate::session::Session>() {
         session.close();
     }
