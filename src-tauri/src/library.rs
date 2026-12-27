@@ -1,0 +1,86 @@
+use crate::session::{data_folder, Session};
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+use tauri::State;
+use vioplay_core::{categories::{self, Rule}, library::{self, Card}, store};
+
+#[derive(Serialize)]
+pub struct CardView {
+    #[serde(flatten)]
+    card: Card,
+    progress: Vec<f32>,
+}
+
+#[derive(Serialize)]
+pub struct Page {
+    folder: String,
+    missing: bool,
+    cards: Vec<CardView>,
+    error: Option<String>,
+}
+
+fn main_folder(chosen: Option<String>) -> PathBuf {
+    chosen.map(PathBuf::from).unwrap_or_else(|| PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default()).join("Videos"))
+}
+
+fn categories_file() -> PathBuf {
+    data_folder().join("categories.json")
+}
+
+#[tauri::command]
+pub async fn get_library(session: State<'_, Session>) -> Result<Page, String> {
+    let (chosen, history) = session.ask(|p| (p.settings.main_folder.clone(), p.history.clone())).unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = main_folder(chosen);
+        let (rules, error) = match categories::load(&categories_file()) {
+            Ok(rules) => (rules, None),
+            Err(error) => (Vec::new(), Some(format!("อ่าน categories.json ไม่ได้: {error}"))),
+        };
+        let files = library::scan(&root);
+        let cards = library::group(&root, files.as_deref().unwrap_or(&[]), &rules)
+            .into_iter()
+            .map(|card| {
+                let progress = card
+                    .videos
+                    .iter()
+                    .map(|v| {
+                        history
+                            .get(Path::new(&v.path))
+                            .filter(|e| e.length_ms > 0)
+                            .map_or(0.0, |e| (e.position_ms as f32 / e.length_ms as f32).clamp(0.0, 1.0))
+                    })
+                    .collect();
+                CardView { card, progress }
+            })
+            .collect();
+        Page { folder: root.to_string_lossy().into_owned(), missing: files.is_none(), cards, error }
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn set_main_folder(session: State<Session>, path: String) {
+    if Path::new(&path).is_dir() {
+        session.ask(move |player| {
+            player.settings.main_folder = Some(path);
+            let _ = store::save(&data_folder().join("settings.json"), &player.settings);
+        });
+    }
+}
+
+/// Opens categories.json in Notepad, first writing one with the categories on the page when there is none.
+#[tauri::command]
+pub fn edit_categories(names: Vec<String>) -> Result<(), String> {
+    let path = categories_file();
+    if !path.exists() {
+        let rules: Vec<Rule> = names.into_iter().map(|name| Rule { words: vec![name.clone()], name, hidden: false }).collect();
+        categories::create(&path, &rules).map_err(|e| e.kind().to_string())?;
+    }
+    std::process::Command::new("notepad").arg(&path).spawn().map(drop).map_err(|e| e.kind().to_string())
+}
+
+#[tauri::command]
+pub async fn lengths(session: State<'_, Session>, paths: Vec<String>) -> Result<Vec<Option<i64>>, String> {
+    session.read_lengths(paths.into_iter().map(PathBuf::from).collect()).await
+}

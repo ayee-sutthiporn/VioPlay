@@ -3,7 +3,6 @@
 
 use serde::Serialize;
 use std::{
-    collections::HashMap,
     path::{Path, PathBuf},
     sync::{
         mpsc::{self, RecvTimeoutError, Sender},
@@ -13,6 +12,8 @@ use std::{
 };
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use vioplay_core::{
+    import,
+    lengths::Lengths,
     player::{Player, Snapshot},
     playlist,
     settings::Settings,
@@ -43,7 +44,7 @@ pub struct Session {
     /// Set when the player could not start; the window then only shows why.
     error: Option<String>,
     files: std::sync::Arc<Mutex<Vec<PathBuf>>>,
-    durations: std::sync::Arc<Mutex<HashMap<PathBuf, Option<i64>>>>,
+    lengths: std::sync::Arc<Mutex<Lengths>>,
 }
 
 fn libvlc_folder() -> PathBuf {
@@ -58,7 +59,7 @@ fn libvlc_folder() -> PathBuf {
     exe.ancestors().map(|a| a.join("vendor").join("libvlc")).find(|f| f.join("libvlc.dll").exists()).unwrap_or(beside)
 }
 
-fn data_folder() -> PathBuf {
+pub(crate) fn data_folder() -> PathBuf {
     PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("VioPlay")
 }
 
@@ -82,6 +83,9 @@ impl Session {
             };
             let _ = ready.send(true);
             let data = data_folder();
+            if let Some(appdata) = data.parent() {
+                import::from_old(&appdata.join("MyPlayer"), &data);
+            }
             let mut player = Player::new(
                 engine,
                 store::load(&data.join("settings.json")),
@@ -127,7 +131,7 @@ impl Session {
             libvlc,
             error: (!running).then(|| "ไม่พบ libVLC".to_string()),
             files,
-            durations: Default::default(),
+            lengths: std::sync::Arc::new(Mutex::new(store::load(&data_folder().join("cache").join("lengths.json")))),
         }
     }
 
@@ -135,6 +139,49 @@ impl Session {
         if let Some(tx) = &self.tx {
             let _ = tx.send(Message::Do(Box::new(action)));
         }
+    }
+
+    /// Runs `question` on the player thread and waits for the answer; None when there is no player.
+    pub(crate) fn ask<T: Send + 'static>(&self, question: impl FnOnce(&mut Player<VlcEngine>) -> T + Send + 'static) -> Option<T> {
+        let (tx, rx) = mpsc::channel();
+        self.send(move |player, _| {
+            let _ = tx.send(question(player));
+        });
+        rx.recv_timeout(Duration::from_secs(2)).ok()
+    }
+
+    /// Lengths of files, read once each on a second engine that never plays anything, and kept between runs.
+    pub(crate) async fn read_lengths(&self, files: Vec<PathBuf>) -> Result<Vec<Option<i64>>, String> {
+        let (cache, libvlc) = (self.lengths.clone(), self.libvlc.clone());
+        tauri::async_runtime::spawn_blocking(move || {
+            let mut engine = None;
+            let mut added = false;
+            let found = files
+                .iter()
+                .map(|file| {
+                    if let Some(known) = cache.lock().ok().and_then(|c| c.get(file)) {
+                        return Some(known);
+                    }
+                    if engine.is_none() {
+                        engine = VlcEngine::new(&libvlc, 0, &[]).ok();
+                    }
+                    let length = engine.as_ref().and_then(|e| e.duration_ms(file));
+                    if let (Some(length), Ok(mut cache)) = (length, cache.lock()) {
+                        cache.put(file, length);
+                        added = true;
+                    }
+                    length
+                })
+                .collect();
+            if added {
+                if let Ok(cache) = cache.lock() {
+                    let _ = store::save(&data_folder().join("cache").join("lengths.json"), &*cache);
+                }
+            }
+            found
+        })
+        .await
+        .map_err(|e| e.to_string())
     }
 
     /// Records where the film is before the app goes away.
@@ -227,6 +274,7 @@ pub async fn get_settings(session: State<'_, Session>) -> Result<Settings, Strin
 pub fn set_settings(session: State<Session>, mut settings: Settings) {
     settings.seek_step_seconds = settings.seek_step_seconds.clamp(1, 120);
     session.send(move |player, _| {
+        settings.main_folder = player.settings.main_folder.clone();
         player.settings = settings;
         let _ = store::save(&data_folder().join("settings.json"), &player.settings);
     });
@@ -259,30 +307,17 @@ pub fn startup_error(session: State<Session>) -> Option<String> {
     session.error.clone()
 }
 
-/// Lengths of the files in the playlist, read once each on a second engine that never plays anything.
+#[tauri::command]
+pub fn close_player(session: State<Session>) {
+    session.send(|player, _| {
+        player.close();
+        write(&data_folder(), player);
+    });
+}
+
+/// Lengths of the files in the playlist.
 #[tauri::command]
 pub async fn durations(session: State<'_, Session>) -> Result<Vec<Option<i64>>, String> {
     let files = session.files.lock().map(|f| f.clone()).unwrap_or_default();
-    let (cache, libvlc) = (session.durations.clone(), session.libvlc.clone());
-    tauri::async_runtime::spawn_blocking(move || {
-        let mut engine = None;
-        files
-            .iter()
-            .map(|file| {
-                if let Some(known) = cache.lock().ok().and_then(|c| c.get(file).copied()) {
-                    return known;
-                }
-                if engine.is_none() {
-                    engine = VlcEngine::new(&libvlc, 0, &[]).ok();
-                }
-                let length = engine.as_ref().and_then(|e| e.duration_ms(file));
-                if let Ok(mut cache) = cache.lock() {
-                    cache.insert(file.clone(), length);
-                }
-                length
-            })
-            .collect()
-    })
-    .await
-    .map_err(|e| e.to_string())
+    session.read_lengths(files).await
 }

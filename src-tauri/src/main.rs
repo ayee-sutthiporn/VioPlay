@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod library;
 mod session;
 mod windows;
 
@@ -18,7 +19,8 @@ fn main() {
             session::toggle_mute, session::set_rate, session::select_audio, session::select_subtitle, session::step,
             session::cancel_next, session::set_playlist, session::get_settings, session::set_settings,
             session::toggle_fullscreen, session::drag_window, session::startup_file, session::startup_error,
-            session::durations
+            session::durations, session::close_player, library::get_library, library::set_main_folder,
+            library::edit_categories, library::lengths
         ])
         .run(tauri::generate_context!())
         .expect("error while running VioPlay");
