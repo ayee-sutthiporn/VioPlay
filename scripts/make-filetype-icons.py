@@ -47,6 +47,22 @@ def small(size, extension):
     return image.resize((size, size), Image.Resampling.LANCZOS)
 
 
+# The corner of a thumbnail: Explorer draws it at about 32 pixels, so the name takes half of it
+def badge(size, extension):
+    first, second = COLOURS[extension]
+    image = Image.new("RGBA", (BIG, BIG))
+    draw = ImageDraw.Draw(image)
+    points = [(330, 70), (330, 420), (720, 245)]
+    draw.polygon(points, fill=first)
+    draw.line(points + points[:2], fill=first, width=110, joint="curve")
+    draw.rounded_rectangle([0, 500, BIG - 1, BIG - 1], 150, fill=second)
+    font = ImageFont.truetype("C:/Windows/Fonts/seguibl.ttf", 385)
+    draw.text((BIG / 2, 750), extension.upper(), font=font, fill=WHITE, anchor="mm")
+    return image.resize((size, size), Image.Resampling.LANCZOS)
+
+
 for extension in COLOURS:
+    badges = [badge(s, extension) for s in (16, 20, 24, 32, 40, 48, 64, 128, 256)]
+    badges[-1].save(OUT / f"{extension}-badge.ico", sizes=[i.size for i in badges], append_images=badges[:-1])
     images = [small(s, extension) for s in (16, 20, 24)] + [large(s, extension) for s in (32, 40, 48, 64, 128, 256)]
     images[-1].save(OUT / f"{extension}.ico", sizes=[i.size for i in images], append_images=images[:-1])

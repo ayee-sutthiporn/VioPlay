@@ -44,19 +44,22 @@ pub fn register(root: &str, exe: &Path, icons: &Path) -> io::Result<()> {
         types.set_value(format!(".{x}"), &id(x))?;
         user.create_subkey(format!(r"{root}\Classes\.{x}\OpenWithProgids"))?.0.set_value(id(x), &"")?;
     }
-    plain_thumbnails(root)?;
+    thumbnails(root)?;
     user.create_subkey(format!(r"{root}\RegisteredApplications"))?.0.set_value(APP, &capabilities)
 }
 
-/// Thumbnails of our types are shown bare: without the film-strip border and the little icon Explorer puts on videos.
-/// Types that are not registered are left alone.
-pub fn plain_thumbnails(root: &str) -> io::Result<()> {
+/// Thumbnails of our types lose the film-strip border, and carry our badge in the corner: `<type>-badge.ico`, beside
+/// the type's own icon. Types that are not registered are left alone.
+pub fn thumbnails(root: &str) -> io::Result<()> {
     let user = RegKey::predef(HKEY_CURRENT_USER);
     for x in EXTENSIONS {
-        if let Ok(kind) = user.open_subkey_with_flags(format!(r"{root}\Classes\{}", id(x)), KEY_SET_VALUE) {
-            kind.set_value("Treatment", &0u32)?;
-            kind.set_value("TypeOverlay", &"")?;
-        }
+        let Ok(kind) = user.open_subkey(format!(r"{root}\Classes\{}", id(x))) else { continue };
+        // the folder comes from what is registered, not from where this run keeps its data
+        let icon: String = kind.open_subkey("DefaultIcon")?.get_value("")?;
+        let badge = Path::new(icon.trim_start_matches('"').split('"').next().unwrap_or_default()).with_file_name(format!("{x}-badge.ico"));
+        let (kind, _) = user.create_subkey(format!(r"{root}\Classes\{}", id(x)))?;
+        kind.set_value("Treatment", &0u32)?;
+        kind.set_value("TypeOverlay", &badge.display().to_string())?;
     }
     Ok(())
 }
@@ -101,7 +104,7 @@ mod tests {
         assert_eq!(command, "\"C:\\app\\vioplay.exe\" \"%1\"");
         let kind = user.open_subkey(format!(r"{root}\Classes\VioPlay.mkv")).unwrap();
         assert_eq!(kind.get_value::<u32, _>("Treatment").unwrap(), 0);
-        assert_eq!(kind.get_value::<String, _>("TypeOverlay").unwrap(), "");
+        assert_eq!(kind.get_value::<String, _>("TypeOverlay").unwrap(), r"C:\data\icons\mkv-badge.ico");
         drop(kind);
 
         unregister(&root).unwrap();

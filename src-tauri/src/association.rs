@@ -5,7 +5,11 @@ use std::path::Path;
 use vioplay_core::association;
 use windows_sys::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
 
-const ICONS: [(&str, &[u8]); 4] = [
+const ICONS: [(&str, &[u8]); 8] = [
+    ("mp4-badge.ico", include_bytes!("../icons/filetypes/mp4-badge.ico")),
+    ("mkv-badge.ico", include_bytes!("../icons/filetypes/mkv-badge.ico")),
+    ("avi-badge.ico", include_bytes!("../icons/filetypes/avi-badge.ico")),
+    ("mov-badge.ico", include_bytes!("../icons/filetypes/mov-badge.ico")),
     ("mp4.ico", include_bytes!("../icons/filetypes/mp4.ico")),
     ("mkv.ico", include_bytes!("../icons/filetypes/mkv.ico")),
     ("avi.ico", include_bytes!("../icons/filetypes/avi.ico")),
@@ -40,8 +44,7 @@ fn redraw() {
 pub fn refresh_icons() {
     if association_state() {
         let icons = write_icons(&data_folder().join("icons")).unwrap_or(false);
-        // no paths are written here, so another data folder cannot leak into the registry
-        let _ = association::plain_thumbnails(association::SOFTWARE);
+        let _ = association::thumbnails(association::SOFTWARE);
         if icons {
             redraw();
         }
