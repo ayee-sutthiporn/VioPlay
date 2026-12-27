@@ -19,10 +19,11 @@
   import left from "@phosphor-icons/core/regular/caret-left.svg?raw";
   import right from "@phosphor-icons/core/regular/caret-right.svg?raw";
   import gear from "@phosphor-icons/core/regular/gear.svg?raw";
+  import down from "@phosphor-icons/core/regular/caret-down.svg?raw";
 
   const icons = {
     backward, forward, play, pause, speaker, "speaker-off": speakerOff, folder, "folder-open": folderOpen, list, settings,
-    expand, shrink, film, refresh, edit, left, right, sliders, gear,
+    expand, shrink, film, refresh, edit, left, right, sliders, gear, down,
   };
   export type IconName = keyof typeof icons;
 </script>

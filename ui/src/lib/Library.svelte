@@ -5,6 +5,7 @@
   import { chips, sections } from "./sections";
   import Cards from "./Cards.svelte";
   import Icon from "./Icon.svelte";
+  import logo from "./logo.svg?raw";
   import CardMenu, { type Target } from "./CardMenu.svelte";
   import SubtitleDialog from "./SubtitleDialog.svelte";
 
@@ -21,6 +22,7 @@
   let working = $state<string | null>(null); // what the AI is doing
   let problem = $state<string | null>(null);
   let stop = false;
+  let managing = $state(false); // the category menu is open
   const series = $derived(page.cards.find((c) => c.key === openKey) ?? null);
 
   export async function reload() {
@@ -28,7 +30,15 @@
     if (filter !== null && !chips(page.cards).some(([, f]) => f === filter)) filter = null;
     readLengths(page.cards.filter((c) => !c.series).map((c) => c.videos[0].path));
   }
-  export function back() { openKey = null; }
+  export function back() {
+    if (managing) managing = false;
+    else openKey = null;
+  }
+  function manage(action: () => unknown) {
+    managing = false;
+    action();
+  }
+  const editCategories = () => send("edit_categories", { names: chips(page.cards).map(([, f]) => f).filter(Boolean) });
 
   // a few at a time, so the first cards get their time without waiting for the whole folder
   async function readLengths(paths: string[]) {
@@ -118,24 +128,36 @@
 
 <div class={["library", { hidden }]}>
   <header>
-    <span class="logo">VioPlay</span>
+    <span class="logo"><span class="mark">{@html logo}</span><span>Vio<b>Play</b></span></span>
     <button onclick={pickFolder}><Icon name="folder" size={18} />เลือกโฟลเดอร์</button>
-    <button onclick={onOpenFile}><Icon name="film" size={18} />เปิดไฟล์</button>
-    <button onclick={reload}><Icon name="refresh" size={18} />สแกนใหม่</button>
-    <button onclick={onSettings}><Icon name="gear" size={18} />ตั้งค่า</button>
+    <button class="main-action" onclick={onOpenFile}><Icon name="film" size={18} />เปิดไฟล์</button>
+    <button class="icon-only" title="สแกนใหม่" aria-label="สแกนใหม่" onclick={reload}><Icon name="refresh" size={20} /></button>
+    <button class="icon-only" title="ตั้งค่า" aria-label="ตั้งค่า" onclick={onSettings}><Icon name="gear" size={20} /></button>
   </header>
   <nav>
-    {#each chips(page.cards) as [name, value]}
-      <button class={{ chosen: filter === value }} onclick={() => choose(value)}>{name}</button>
-    {/each}
-    <span class="space"></span>
+    <div class="tabs">
+      {#each chips(page.cards) as [name, value]}
+        <button class={{ chosen: filter === value }} onclick={() => choose(value)}>{name}</button>
+      {/each}
+    </div>
     {#if working}
-      <span class="working">{working}</span><button onclick={() => (stop = true)}>หยุด</button>
-    {:else}
-      <button onclick={sortByAi}>AI แยกหมวด</button><button onclick={nameByAi}>AI ตั้งชื่อ</button>
+      <span class="working">{working}</span><button class="stop" onclick={() => (stop = true)}>หยุด</button>
     {/if}
-    <button onclick={() => send("edit_categories", { names: chips(page.cards).map(([, f]) => f).filter(Boolean) })}><Icon name="edit" size={18} />แก้หมวด</button>
-    <button onclick={reload}><Icon name="refresh" size={18} />โหลดหมวดใหม่</button>
+    <div class="manage">
+      <button aria-haspopup="menu" aria-expanded={managing} onclick={() => (managing = !managing)}>
+        จัดการหมวด<Icon name="down" size={14} />
+      </button>
+      {#if managing}
+        <div class="shade" role="presentation" onpointerdown={() => (managing = false)}></div>
+        <div class="dropdown" role="menu">
+          <button role="menuitem" disabled={working !== null} onclick={() => manage(sortByAi)}>AI แยกหมวด</button>
+          <button role="menuitem" disabled={working !== null} onclick={() => manage(nameByAi)}>AI ตั้งชื่อ</button>
+          <hr />
+          <button role="menuitem" onclick={() => manage(editCategories)}><Icon name="edit" size={16} />แก้ไฟล์หมวด</button>
+          <button role="menuitem" onclick={() => manage(reload)}><Icon name="refresh" size={16} />โหลดหมวดใหม่</button>
+        </div>
+      {/if}
+    </div>
   </nav>
   {#if page.error}<p class="problem">{page.error}</p>{/if}
   {#if problem}<p class="problem">{problem}</p>{/if}
@@ -169,14 +191,34 @@
   .library { position: fixed; inset: 0; display: flex; flex-direction: column; padding: 0 32px; background: #12101f; color-scheme: dark; }
   /* hidden, not removed: the page stays where it was scrolled to */
   .hidden { visibility: hidden; }
-  header, nav { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 0 0; }
-  .logo { flex: 1; font-size: 24px; font-weight: 700; letter-spacing: -0.01em; }
-  .space { flex: 1; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 0; }
+  .logo { flex: 1; display: inline-flex; align-items: center; gap: 10px; font-size: 21px; font-weight: 700; letter-spacing: -0.01em; }
+  .logo b { color: #a48dff; }
+  .mark { width: 30px; height: 30px; }
+  .mark :global(svg) { display: block; width: 100%; height: 100%; }
+  button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 0; color: #fff; background: transparent; cursor: pointer; }
+  button:disabled { opacity: 0.4; cursor: default; }
+  header button, .manage > button, .stop { height: 34px; border-radius: 8px; padding: 0 14px; background: #26223f; }
+  header button:hover, .manage > button:hover, .stop:hover { background: #332e54; }
+  header button.main-action { background: #7c5cff; }
+  header button.main-action:hover { background: #8d70ff; }
+  header button.icon-only { width: 34px; padding: 0; background: transparent; }
+  header button.icon-only:hover { background: #26223f; }
+  nav { display: flex; align-items: center; gap: 10px; border-bottom: 1px solid #ffffff1a; }
+  .tabs { flex: 1; display: flex; flex-wrap: wrap; gap: 4px; }
+  .tabs button { padding: 8px 12px 10px; border-bottom: 2px solid transparent; margin-bottom: -1px; color: #b9b6cc; }
+  .tabs button:hover { color: #fff; }
+  .tabs button.chosen { border-bottom-color: #7c5cff; color: #fff; font-weight: 600; }
   .working { font-size: 13px; opacity: 0.8; }
-  header button, nav button, h2 button { display: inline-flex; align-items: center; gap: 6px; height: 34px; border: 0; border-radius: 17px; padding: 0 16px; color: #fff; background: #26223f; cursor: pointer; }
-  nav button.chosen { background: #7c5cff; }
-  .body { position: relative; flex: 1; margin-top: 12px; }
+  .manage { position: relative; margin-bottom: 6px; }
+  .shade { position: fixed; inset: 0; z-index: 1; }
+  .dropdown { position: absolute; z-index: 2; top: 40px; right: 0; width: 210px; padding: 6px; border-radius: 10px; background: #1c1935; box-shadow: 0 8px 24px #000a; }
+  .dropdown button { display: flex; justify-content: flex-start; width: 100%; padding: 7px 10px; border-radius: 6px; text-align: left; }
+  .dropdown button:hover:not(:disabled) { background: rgba(124, 92, 255, 0.45); }
+  hr { margin: 6px 4px; border: 0; border-top: 1px solid #ffffff1a; }
+  .body { position: relative; flex: 1; margin-top: 4px; }
   main { position: absolute; inset: 0; overflow-y: auto; padding-bottom: 24px; }
+  h2 button { height: 34px; border-radius: 8px; padding: 0 14px; background: #26223f; }
   h2 { display: flex; align-items: center; gap: 10px; margin: 16px 0 12px; font-size: 17px; font-weight: 600; }
   .empty { margin-top: 20vh; text-align: center; opacity: 0.7; }
   .problem { color: #ffb4b4; }
