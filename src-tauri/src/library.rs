@@ -27,6 +27,15 @@ fn categories_file() -> PathBuf {
     data_folder().join("categories.json")
 }
 
+/// The parser's own message is long and in English; the line number is what helps to mend the file.
+fn broken(error: &str) -> String {
+    let line = error.split("--> ").nth(1).and_then(|rest| rest.split(':').next());
+    match line {
+        Some(line) => format!("อ่าน categories.json ไม่ได้ (บรรทัด {line})"),
+        None => "อ่าน categories.json ไม่ได้".to_string(),
+    }
+}
+
 #[tauri::command]
 pub async fn get_library(session: State<'_, Session>) -> Result<Page, String> {
     let (chosen, history) = session.ask(|p| (p.settings.main_folder.clone(), p.history.clone())).unwrap_or_default();
@@ -34,7 +43,7 @@ pub async fn get_library(session: State<'_, Session>) -> Result<Page, String> {
         let root = main_folder(chosen);
         let (rules, error) = match categories::load(&categories_file()) {
             Ok(rules) => (rules, None),
-            Err(error) => (Vec::new(), Some(format!("อ่าน categories.json ไม่ได้: {error}"))),
+            Err(error) => (Vec::new(), Some(broken(&error))),
         };
         let files = library::scan(&root);
         let cards = library::group(&root, files.as_deref().unwrap_or(&[]), &rules)

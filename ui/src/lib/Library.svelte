@@ -97,7 +97,7 @@
 </div>
 
 <style>
-  .library { position: fixed; inset: 0; display: flex; flex-direction: column; padding: 0 32px; background: #12101f; }
+  .library { position: fixed; inset: 0; display: flex; flex-direction: column; padding: 0 32px; background: #12101f; color-scheme: dark; }
   /* hidden, not removed: the page stays where it was scrolled to */
   .hidden { visibility: hidden; }
   header, nav { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 0 0; }

@@ -57,7 +57,7 @@
 <style>
   .bar { position: fixed; left: 16px; right: 16px; bottom: 16px; padding: 10px 16px; border-radius: 20px;
          background: rgba(20, 18, 40, 0.78); }
-  .row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
   .row + .row { margin-top: 8px; }
   .seek { flex: 1; }
   .volume { width: 90px; flex: none; }
