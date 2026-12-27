@@ -83,14 +83,20 @@ pub async fn secret_unlock(room: State<'_, Room>, password: String) -> Result<bo
 }
 
 #[tauri::command]
-pub fn secret_lock(room: State<Room>, session: State<Session>) {
+pub async fn secret_lock(
+    room: State<'_, Room>,
+    session: State<'_, Session>,
+    jobs: State<'_, crate::subtitles::Jobs>,
+) -> Result<(), String> {
     room.0.store(false, Ordering::SeqCst);
+    jobs.stop_secret();
     session.ask(|player| {
         if player.current().is_some_and(secret::is_secret) {
             player.close();
         }
     });
     secret::shut_room();
+    Ok(())
 }
 
 #[tauri::command]
@@ -177,6 +183,8 @@ pub async fn take_out(room: State<'_, Room>, session: State<'_, Session>, paths:
     let mut failed = 0;
     for path in paths.iter().map(PathBuf::from) {
         let from = path.clone();
+        // one made in the room is read while the film still has its key
+        let sealed = ai_subtitles::existing(&subtitle_store(), &path).zip(ai_subtitles::text(&subtitle_store(), &path));
         match blocking(move || secret::reveal(&from)).await? {
             Ok(shown) => {
                 // it came out beside the film: take it back into the app's folder
@@ -184,6 +192,11 @@ pub async fn take_out(room: State<'_, Room>, session: State<'_, Session>, paths:
                 if let Ok(text) = std::fs::read_to_string(&beside) {
                     if ai_subtitles::save(&subtitle_store(), &shown, &text).is_ok() {
                         let _ = std::fs::remove_file(&beside);
+                    }
+                }
+                if let Some((file, text)) = sealed {
+                    if ai_subtitles::save(&subtitle_store(), &shown, &text).is_ok() {
+                        let _ = std::fs::remove_file(file);
                     }
                 }
                 session.moved(path, shown)

@@ -3,6 +3,7 @@
   import { send, type Card } from "./api";
   import Cards, { type Tile } from "./Cards.svelte";
   import Icon from "./Icon.svelte";
+  import SubtitleDialog from "./SubtitleDialog.svelte";
 
   let { hidden, onPlay, onLeave }: { hidden: boolean; onPlay: (path: string) => void; onLeave: () => void } = $props();
   let gate = $state<{ password_set: boolean; open: boolean } | null>(null);
@@ -13,7 +14,14 @@
   let cards = $state<Card[]>([]);
   let openKey = $state<string | null>(null);
   let lengths = $state<Record<string, number | null>>({});
-  let menu = $state<{ paths: string[]; x: number; y: number } | null>(null);
+  // `single` is the film, when the menu is of one film and not a series
+  let menu = $state<{ paths: string[]; x: number; y: number; single: string | null; title: string } | null>(null);
+  let made = $state(false);
+  let subtitling = $state<{ path: string; title: string } | null>(null);
+  $effect(() => {
+    made = false;
+    if (menu?.single) send("subtitle_exists", { path: menu.single }).then((v) => (made = v as boolean));
+  });
   const series = $derived(cards.find((c) => c.key === openKey) ?? null);
 
   onMount(async () => (gate = (await send("secret_state")) as { password_set: boolean; open: boolean }));
@@ -26,7 +34,8 @@
   }
   /** Escape: out of a series first, then out of the room. */
   export function back() {
-    if (menu) menu = null;
+    if (subtitling) subtitling = null;
+    else if (menu) menu = null;
     else if (openKey !== null) openKey = null;
     else onLeave();
   }
@@ -81,7 +90,8 @@
     title: card.title,
     note: card.series ? `${card.videos.length} ตอน` : "",
     progress: card.series ? card.progress.filter((p) => p >= 0.95).length / card.videos.length : card.progress[0],
-    menu: (e) => (menu = { paths: card.videos.map((v) => v.path), x: e.clientX, y: e.clientY }),
+    menu: (e) => (menu = { paths: card.videos.map((v) => v.path), x: e.clientX, y: e.clientY, title: card.title,
+                           single: card.series ? null : card.videos[0].path }),
     pick: () => {
       if (!card.series) return onPlay(card.videos[0].path);
       openKey = card.key;
@@ -90,7 +100,7 @@
   });
   const episodes = (card: Card): Tile[] =>
     card.videos.map((v, i) => ({ key: v.path, video: v.path, title: v.title, note: "", progress: card.progress[i],
-                                 pick: () => onPlay(v.path), menu: (e) => (menu = { paths: [v.path], x: e.clientX, y: e.clientY }) }));
+                                 pick: () => onPlay(v.path), menu: (e) => (menu = { paths: [v.path], x: e.clientX, y: e.clientY, title: v.title, single: v.path }) }));
   const focus = (input: HTMLInputElement) => input.focus();
 </script>
 
@@ -117,11 +127,16 @@
   {/if}
   {#if menu}
     <div class="shade" role="presentation" onpointerdown={() => (menu = null)}></div>
-    <div class="menu" style:left="{Math.min(menu.x, window.innerWidth - 236)}px" style:top="{Math.min(menu.y, window.innerHeight - 84)}px">
+    <div class="menu" style:left="{Math.min(menu.x, window.innerWidth - 236)}px" style:top="{Math.min(menu.y, window.innerHeight - 150)}px">
+      {#if menu.single}
+        <button onclick={() => { if (menu?.single) subtitling = { path: menu.single, title: menu.title }; menu = null; }}>ให้ AI ทำซับไทย</button>
+        {#if made}<button onclick={() => { send("subtitle_delete", { path: menu?.single }); menu = null; }}>ลบซับ AI</button>{/if}
+      {/if}
       {#if menu.paths.some(unencrypted)}<button onclick={() => menu && encrypt(menu.paths.filter(unencrypted))}>เข้ารหัส</button>{/if}
       <button onclick={() => menu && takeOut(menu.paths)}>เอาออกจากที่เก็บ</button>
     </div>
   {/if}
+  {#if subtitling}<SubtitleDialog {...subtitling} onClose={() => (subtitling = null)} />{/if}
 </div>
 
 <style>

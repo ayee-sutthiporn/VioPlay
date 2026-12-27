@@ -1,6 +1,6 @@
 //! The work of making one subtitle: ffmpeg reads the one that is there, the caller's translator does the words.
 
-use crate::{ai_subtitles, playlist, srt, translate::{self, Failure}};
+use crate::{ai_subtitles, playlist, secret, srt, stream::Stream, translate::{self, Failure}};
 use serde::Serialize;
 use serde_json::Value;
 use std::{
@@ -70,9 +70,17 @@ pub fn run(mut command: Command, input: &str, stop: &AtomicBool) -> Result<Strin
     }
 }
 
+/// What ffmpeg is given to read a film: its path, or for an encrypted one an address that lasts as long as the `Stream`.
+fn media(video: &Path) -> Result<(PathBuf, Option<Stream>), Failure> {
+    let Some(meta) = secret::meta(video) else { return Ok((video.to_path_buf(), None)) };
+    let stream = Stream::start(video, meta).map_err(|_| Failure::Unavailable("เปิดหนังที่เข้ารหัสไม่ได้".into()))?;
+    Ok((PathBuf::from(&stream.url), Some(stream)))
+}
+
 pub fn sources(ffprobe: &Path, video: &Path, stop: &AtomicBool) -> Result<Vec<Source>, Failure> {
+    let (input, _stream) = media(video)?;
     let mut command = Command::new(ffprobe);
-    command.args(["-v", "error", "-of", "json", "-select_streams", "s", "-show_entries", "stream=index,codec_name:stream_tags=language,title"]).arg(video);
+    command.args(["-v", "error", "-of", "json", "-select_streams", "s", "-show_entries", "stream=index,codec_name:stream_tags=language,title"]).arg(input);
     let reply: Value = serde_json::from_str(&run(command, "", stop)?).map_err(|_| Failure::Bad)?;
     let text = ["subrip", "ass", "ssa", "mov_text", "webvtt"];
     let mut found: Vec<Source> = reply["streams"]
@@ -87,23 +95,43 @@ pub fn sources(ffprobe: &Path, video: &Path, stop: &AtomicBool) -> Result<Vec<So
         .collect();
     found.extend(playlist::subtitles_for(video).into_iter().filter(|f| !ai_subtitles::is_ai(video, f)).map(|f| Source {
         id: format!("file:{}", f.to_string_lossy()),
-        label: f.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+        label: secret::real_name(video, &f).unwrap_or_else(|| f.file_name().unwrap_or_default().to_string_lossy().into_owned()),
     }));
     Ok(found)
 }
 
-/// ffmpeg turns whatever the source is into SRT, so one reader serves them all.
+/// ffmpeg turns whatever the source is into SRT, so one reader serves them all. It writes to a pipe: the words of a film
+/// in the secret room must not reach the disk.
 fn extract(work: &Work, stop: &AtomicBool) -> Result<Vec<srt::Cue>, Failure> {
-    let (input, stream) = match work.source.split_once(':') {
-        Some(("embedded", index)) => (work.video.to_path_buf(), format!("0:{}", index.parse::<u32>().map_err(|_| Failure::Bad)?)),
-        Some(("file", path)) if playlist::is_subtitle(Path::new(path)) => (PathBuf::from(path), "0:s:0".to_string()),
-        _ => return Err(Failure::Unavailable("ใช้ซับนี้ไม่ได้".into())),
-    };
-    let out = work.temp.join("source.srt");
+    let unusable = || Failure::Unavailable("ใช้ซับนี้ไม่ได้".into());
     let mut command = Command::new(work.ffmpeg);
-    command.args(["-v", "error", "-y", "-i"]).arg(input).args(["-map", &stream, "-c:s", "srt"]).arg(&out);
-    run(command, "", stop)?;
-    let cues = srt::parse(&fs::read_to_string(out).map_err(|_| Failure::Unavailable("อ่านซับไม่ได้".into()))?);
+    command.args(["-v", "error"]);
+    let (mut piped, mut stream) = (String::new(), "0:s:0".to_string());
+    let _served = match work.source.split_once(':') {
+        Some(("embedded", index)) => {
+            let (input, served) = media(work.video)?;
+            command.arg("-i").arg(input);
+            stream = format!("0:{}", index.parse::<u32>().map_err(|_| Failure::Bad)?);
+            served
+        }
+        Some(("file", path)) => {
+            let path = Path::new(path);
+            // an encrypted subtitle is handed over from memory
+            if let Some((name, data)) = secret::real_name(work.video, path).and_then(|_| secret::read_subtitle(work.video, path)) {
+                let format = if name.to_lowercase().ends_with(".ass") { "ass" } else { "srt" };
+                piped = String::from_utf8(data).map_err(|_| Failure::Unavailable("อ่านซับไม่ได้".into()))?;
+                command.args(["-f", format, "-i", "pipe:0"]);
+            } else if playlist::is_subtitle(path) {
+                command.arg("-i").arg(path);
+            } else {
+                return Err(unusable());
+            }
+            None
+        }
+        _ => return Err(unusable()),
+    };
+    command.args(["-map", &stream, "-c:s", "srt", "-f", "srt", "pipe:1"]);
+    let cues = srt::parse(&run(command, &piped, stop)?);
     if cues.is_empty() {
         return Err(Failure::Unavailable("ซับนี้ไม่มีข้อความ".into()));
     }

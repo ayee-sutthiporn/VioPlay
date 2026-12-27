@@ -1,18 +1,25 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { listen } from "@tauri-apps/api/event";
   import { send } from "./api";
 
   // at the bottom of the pages, where it covers no button; at the top while a film shows, clear of the controls
-  let { low }: { low: boolean } = $props();
+  let { low, secret }: { low: boolean; secret: boolean } = $props();
   interface Job { done: number; total: number; finished: boolean; cancelled: boolean; error: string | null }
   let job = $state<Job | null>(null);
   let timer: number | undefined;
 
+  // what was said about a job of the room does not follow out of it
+  $effect(() => {
+    secret;
+    untrack(() => job?.finished && (job = null));
+  });
+
   onMount(() => {
     const stop = listen<Job>("subtitle-job", (e) => {
       clearTimeout(timer);
-      job = e.payload;
+      // a cancelled job just goes: nothing about it is left on whatever page comes next
+      job = e.payload.cancelled ? null : e.payload;
       if (e.payload.finished && !e.payload.error) timer = setTimeout(() => (job = null), 4000);
     });
     return () => stop.then((off) => off());
@@ -22,7 +29,7 @@
 {#if job}
   <div class={["job", { low }]}>
     {#if job.error}<span class="bad">{job.error}</span><button onclick={() => (job = null)}>ปิด</button>
-    {:else if job.finished}<span>{job.cancelled ? "ยกเลิกแล้ว" : "ทำซับเสร็จแล้ว"}</span>
+    {:else if job.finished}<span>ทำซับเสร็จแล้ว</span>
     {:else}
       <span>{job.total ? `กำลังแปลซับ ${job.done}/${job.total}` : "กำลังอ่านซับ…"}</span>
       <progress value={job.done} max={job.total || 1}></progress>

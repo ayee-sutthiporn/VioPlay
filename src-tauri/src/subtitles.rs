@@ -1,6 +1,6 @@
 //! One subtitle is made at a time, on a thread of its own.
 
-use crate::session::{data_folder, Session};
+use crate::{secret::Room, session::{data_folder, Session}};
 use serde::Serialize;
 use std::{
     path::{Path, PathBuf},
@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 use tauri::{AppHandle, Emitter, State};
-use vioplay_core::{ai, ai_subtitles, playlist, settings::Settings, subtitle_job::{self, Source, Work}, translate::{self, Failure}};
+use vioplay_core::{ai, ai_subtitles, settings::Settings, secret, subtitle_job::{self, Source, Work}, translate::{self, Failure}};
 
 #[derive(Default)]
 pub struct Jobs(Arc<Mutex<Option<(PathBuf, Arc<AtomicBool>)>>>);
@@ -17,8 +17,17 @@ pub struct Jobs(Arc<Mutex<Option<(PathBuf, Arc<AtomicBool>)>>>);
 impl Jobs {
     /// Stops the job (only the one for `only`, when given) and waits until it has cleaned up.
     pub(crate) fn stop(&self, only: Option<&Path>) {
+        self.stop_if(|video| only.is_none_or(|p| p == video));
+    }
+
+    /// The room is being left: nothing of it may carry on, or show on the main page.
+    pub(crate) fn stop_secret(&self) {
+        self.stop_if(secret::is_secret);
+    }
+
+    fn stop_if(&self, wanted: impl Fn(&Path) -> bool) {
         match self.0.lock().ok().and_then(|j| j.clone()) {
-            Some((video, stop)) if only.is_none_or(|p| p == video) => stop.store(true, Ordering::SeqCst),
+            Some((video, stop)) if wanted(&video) => stop.store(true, Ordering::SeqCst),
             _ => return,
         }
         while self.0.lock().is_ok_and(|j| j.is_some()) {
@@ -104,12 +113,22 @@ fn message(failure: Failure, claude: bool) -> Option<String> {
     Some(if claude { format!("{text} (ลองเปลี่ยนผู้แปลเป็น Ollama ในตั้งค่า)") } else { text })
 }
 
-#[tauri::command]
-pub async fn subtitle_sources(path: String) -> Result<Vec<Source>, String> {
+/// A film of the main page, or one in the room while it is open.
+fn usable(room: &Room, path: String) -> Result<PathBuf, String> {
     let video = PathBuf::from(path);
-    if !playlist::is_video(&video) {
+    if !room.allows(&video) || !video.is_file() {
         return Err("ใช้กับไฟล์นี้ไม่ได้".into());
     }
+    // one only renamed has no key to keep a subtitle under
+    if secret::is_secret(&video) && secret::meta(&video).is_none() {
+        return Err("กด \"เข้ารหัส\" ให้หนังเรื่องนี้ก่อน".into());
+    }
+    Ok(video)
+}
+
+#[tauri::command]
+pub async fn subtitle_sources(room: State<'_, Room>, path: String) -> Result<Vec<Source>, String> {
+    let video = usable(&room, path)?;
     tauri::async_runtime::spawn_blocking(move || {
         subtitle_job::sources(&program("ffprobe"), &video, &AtomicBool::new(false))
             .map_err(|f| message(f, false).unwrap_or_default())
@@ -119,11 +138,15 @@ pub async fn subtitle_sources(path: String) -> Result<Vec<Source>, String> {
 }
 
 #[tauri::command]
-pub fn subtitle_start(app: AppHandle, session: State<Session>, jobs: State<Jobs>, path: String, source: String) -> Result<(), String> {
-    let video = PathBuf::from(path);
-    if !playlist::is_video(&video) || !video.is_file() {
-        return Err("ใช้กับไฟล์นี้ไม่ได้".into());
-    }
+pub fn subtitle_start(
+    app: AppHandle,
+    session: State<Session>,
+    jobs: State<Jobs>,
+    room: State<Room>,
+    path: String,
+    source: String,
+) -> Result<(), String> {
+    let video = usable(&room, path)?;
     let settings = session.ask(|p| p.settings.clone()).ok_or("ตัวเล่นไม่พร้อม")?;
     let mut slot = jobs.0.lock().map_err(|e| e.to_string())?;
     if slot.is_some() {
@@ -157,11 +180,11 @@ pub fn subtitle_cancel(jobs: State<Jobs>) {
 }
 
 #[tauri::command]
-pub fn subtitle_exists(path: String) -> bool {
-    ai_subtitles::existing(&store(), Path::new(&path)).is_some()
+pub fn subtitle_exists(room: State<Room>, path: String) -> bool {
+    usable(&room, path).is_ok_and(|video| ai_subtitles::exists(&store(), &video))
 }
 
 #[tauri::command]
-pub fn subtitle_delete(path: String) -> Result<(), String> {
-    ai_subtitles::delete(&store(), Path::new(&path)).map_err(|e| e.kind().to_string())
+pub fn subtitle_delete(room: State<Room>, path: String) -> Result<(), String> {
+    ai_subtitles::delete(&store(), &usable(&room, path)?).map_err(|e| e.kind().to_string())
 }

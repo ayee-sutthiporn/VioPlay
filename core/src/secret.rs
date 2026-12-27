@@ -2,8 +2,12 @@
 //! `vault`) under a random name, and its subtitles whole. Films put away earlier were only renamed and still work.
 
 use crate::{
-    playlist,
+    ai_subtitles, playlist,
     vault::{self, Meta},
+};
+use chacha20::{
+    cipher::{KeyIvInit, StreamCipher},
+    XChaCha20,
 };
 use argon2::{
     password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
@@ -129,10 +133,34 @@ pub fn subtitles(video: &Path) -> Option<Vec<PathBuf>> {
     Some(meta.subtitles.iter().map(|(disk, _)| video.with_file_name(disk)).filter(|p| p.is_file()).collect())
 }
 
+const NONCE: usize = 24;
+
+/// Text only this film's key opens, under a nonce of its own: it may be written again and again.
+pub fn seal_text(video: &Path, text: &[u8]) -> Option<Vec<u8>> {
+    let meta = meta(video)?;
+    let nonce: [u8; NONCE] = vault::random();
+    let mut data = text.to_vec();
+    XChaCha20::new(&meta.key.into(), &nonce.into()).apply_keystream(&mut data);
+    Some([nonce.to_vec(), data].concat())
+}
+
+pub fn open_text(video: &Path, sealed: &[u8]) -> Option<Vec<u8>> {
+    let meta = meta(video)?;
+    let (nonce, data) = sealed.split_at_checked(NONCE)?;
+    let nonce: [u8; NONCE] = nonce.try_into().ok()?;
+    let mut data = data.to_vec();
+    XChaCha20::new(&meta.key.into(), &nonce.into()).apply_keystream(&mut data);
+    Some(data)
+}
+
 /// An encrypted subtitle of `video`: its real name and its text.
 pub fn read_subtitle(video: &Path, file: &Path) -> Option<(String, Vec<u8>)> {
     let meta = meta(video)?;
     let name = file.file_name()?.to_string_lossy();
+    // one the app made while the film was in the room
+    if name.ends_with(ai_subtitles::SEALED) {
+        return Some((format!("x.{}", ai_subtitles::MARKER), open_text(video, &fs::read(file).ok()?)?));
+    }
     let number = meta.subtitles.iter().position(|(disk, real)| *disk == name && disk != real)?;
     let mut data = fs::read(file).ok()?;
     meta.apply_subtitle(number, &mut data);
@@ -420,7 +448,57 @@ mod tests {
         assert_eq!(real_name(&hidden, carried.last().unwrap()).unwrap(), "Film.vioplay-ai.th.srt");
         reveal(&hidden).unwrap();
         assert_eq!(fs::read_to_string(at("Film.vioplay-ai.th.srt")).unwrap(), "machine");
+
+        // subtitles made for a film while it is in the room
+        a_subtitle_made_in_the_room(&dir.path().join("made"), &lock);
         shut_room();
+    }
+
+    /// Run with the room open.
+    fn a_subtitle_made_in_the_room(dir: &Path, lock: &Lock) {
+        use crate::{ai_subtitles, subtitle_job::{self, Work}};
+        use std::{process::Command, sync::atomic::AtomicBool};
+        fs::create_dir_all(dir).unwrap();
+        fs::write(dir.join("in.srt"), "1\n00:00:00,100 --> 00:00:00,900\nplain words inside\n\n").unwrap();
+        let film = dir.join("Hidden.mkv");
+        let done = Command::new("ffmpeg")
+            .args(["-v", "error", "-f", "lavfi", "-i", "testsrc=d=1:s=64x64", "-i"]).arg(dir.join("in.srt"))
+            .args(["-c:s", "srt"]).arg(&film).status().unwrap();
+        assert!(done.success());
+        fs::rename(dir.join("in.srt"), dir.join("Hidden.srt")).unwrap();
+        let hidden = hide_with(&film, None, lock, 64).unwrap();
+        let before = fs::read(&hidden).unwrap();
+
+        let stop = AtomicBool::new(false);
+        let found = subtitle_job::sources(Path::new("ffprobe"), &hidden, &stop).unwrap();
+        assert_eq!(found.iter().map(|s| s.label.as_str()).collect::<Vec<_>>(), ["ในไฟล์", "Hidden.srt"]);
+        let (temp, store) = (dir.join("temp"), dir.join("store"));
+        for source in &found {
+            let work = Work { ffmpeg: Path::new("ffmpeg"), video: &hidden, source: &source.id, temp: &temp, store: &store };
+            let mut asked = String::new();
+            let made = subtitle_job::make(&work, &mut |u| { asked = u.into(); Ok(vec![(0, "คำแปลลับ".into())]) }, &mut |_, _| {}, &stop).unwrap();
+            assert!(asked.contains("plain words inside"));
+            let on_disk = fs::read(&made).unwrap();
+            assert!(!on_disk.windows(12).any(|w| w == "คำแปลลับ".as_bytes().get(..12).unwrap()));
+            assert_eq!(ai_subtitles::existing(&store, &hidden), Some(made.clone()));
+            assert!(ai_subtitles::is_ai(&hidden, &made));
+            let (name, text) = read_subtitle(&hidden, &made).unwrap();
+            assert!(name.ends_with(".th.srt") && String::from_utf8(text).unwrap().contains("คำแปลลับ"));
+        }
+        assert_eq!(fs::read(&hidden).unwrap(), before, "the film is not touched");
+        ai_subtitles::delete(&store, &hidden).unwrap();
+        assert!(ai_subtitles::existing(&store, &hidden).is_none());
+
+        // one carried in when the film was put away is replaced by a new one, and can be deleted
+        let shown = reveal(&hidden).unwrap();
+        fs::write(dir.join("carried.srt"), "carried words").unwrap();
+        let hidden = hide_with(&shown, Some(&dir.join("carried.srt")), lock, 64).unwrap();
+        let carried = |film: &Path| subtitles(film).unwrap().into_iter().filter(|f| ai_subtitles::is_ai(film, f)).count();
+        assert!(carried(&hidden) == 1 && ai_subtitles::exists(&store, &hidden));
+        ai_subtitles::save(&store, &hidden, "new").unwrap();
+        assert_eq!(carried(&hidden), 0);
+        ai_subtitles::delete(&store, &hidden).unwrap();
+        assert!(!ai_subtitles::exists(&store, &hidden));
     }
 
     #[test]

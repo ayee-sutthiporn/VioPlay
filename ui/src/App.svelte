@@ -239,7 +239,7 @@
 {#if showSettings}
   <SettingsPanel {settings} onClose={(saved) => { if (saved) settings = saved; showSettings = false; }} />
 {/if}
-<SubtitleProgress low={screen !== "player"} />
+<SubtitleProgress low={screen !== "player"} {secret} />
 
 <style>
   :global(body) { color: #fff; font: 14px/1.5 "Noto Sans Thai Variable", "Segoe UI", sans-serif; overflow: hidden; user-select: none;
