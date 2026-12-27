@@ -10,4 +10,6 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = ["custom-protocol"] }
 tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
+vioplay-core = { path = "../core" }
+vioplay-vlc = { path = "../vlc" }
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }

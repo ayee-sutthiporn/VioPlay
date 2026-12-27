@@ -60,6 +60,9 @@ fn keep_title_active(main: isize, controls: &WebviewWindow) {
 }
 
 fn quit(app: &AppHandle) {
+    if let Some(session) = app.try_state::<crate::session::Session>() {
+        session.close();
+    }
     app.exit(0);
 }
 

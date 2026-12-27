@@ -3452,6 +3452,8 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
+ "vioplay-core",
+ "vioplay-vlc",
  "windows-sys 0.59.0",
 ]
 

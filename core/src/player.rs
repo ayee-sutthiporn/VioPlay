@@ -87,6 +87,11 @@ impl<E: Engine> Player<E> {
         self.engine.set_rate(self.prefs.rate);
     }
 
+    /// The videos of the open file's folder, in playing order.
+    pub fn files(&self) -> &[PathBuf] {
+        &self.files
+    }
+
     pub fn toggle(&mut self) {
         self.cancel_next();
         match self.engine.status().state {

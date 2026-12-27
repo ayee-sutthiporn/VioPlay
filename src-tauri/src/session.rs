@@ -1,0 +1,288 @@
+//! The player lives on a thread of its own: libVLC's `stop` can deadlock when it is called from the thread that owns the
+//! video window. Commands post closures to that thread; it reports back with a `snapshot` event.
+
+use serde::Serialize;
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{
+        mpsc::{self, RecvTimeoutError, Sender},
+        Mutex,
+    },
+    time::{Duration, Instant},
+};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
+use vioplay_core::{
+    player::{Player, Snapshot},
+    playlist,
+    settings::Settings,
+    store,
+};
+use vioplay_vlc::VlcEngine;
+
+type Action = Box<dyn FnOnce(&mut Player<VlcEngine>, u64) + Send>;
+
+enum Message {
+    Do(Action),
+    Quit(Sender<()>),
+}
+
+#[derive(Serialize, Clone, Default)]
+struct View {
+    #[serde(flatten)]
+    snapshot: Snapshot,
+    playlist_open: bool,
+    playlist_width: f64,
+    fullscreen: bool,
+    error: Option<String>,
+}
+
+pub struct Session {
+    tx: Option<Sender<Message>>,
+    libvlc: PathBuf,
+    /// Set when the player could not start; the window then only shows why.
+    error: Option<String>,
+    files: std::sync::Arc<Mutex<Vec<PathBuf>>>,
+    durations: std::sync::Arc<Mutex<HashMap<PathBuf, Option<i64>>>>,
+}
+
+fn libvlc_folder() -> PathBuf {
+    if let Some(folder) = std::env::var_os("VIOPLAY_LIBVLC") {
+        return folder.into();
+    }
+    let exe = std::env::current_exe().unwrap_or_default();
+    let beside = exe.parent().map(|p| p.join("libvlc")).unwrap_or_default();
+    if beside.join("libvlc.dll").exists() {
+        return beside;
+    }
+    exe.ancestors().map(|a| a.join("vendor").join("libvlc")).find(|f| f.join("libvlc.dll").exists()).unwrap_or(beside)
+}
+
+fn data_folder() -> PathBuf {
+    PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("VioPlay")
+}
+
+fn write(data: &Path, player: &Player<VlcEngine>) {
+    let _ = store::save(&data.join("settings.json"), &player.settings);
+    let _ = store::save(&data.join("player.json"), &player.prefs);
+    let _ = store::save(&data.join("history.json"), &player.history);
+}
+
+impl Session {
+    pub fn start(app: AppHandle, video: isize) -> Session {
+        let libvlc = libvlc_folder();
+        let files = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let (tx, rx) = mpsc::channel::<Message>();
+        let (ready, started) = mpsc::channel();
+        let (folder, listed) = (libvlc.clone(), files.clone());
+        std::thread::spawn(move || {
+            let engine = match VlcEngine::new(&folder, video, &[]) {
+                Ok(engine) => engine,
+                Err(_) => return ready.send(false).unwrap_or_default(),
+            };
+            let _ = ready.send(true);
+            let data = data_folder();
+            let mut player = Player::new(
+                engine,
+                store::load(&data.join("settings.json")),
+                store::load(&data.join("player.json")),
+                store::load(&data.join("history.json")),
+            );
+            let clock = Instant::now();
+            loop {
+                let message = rx.recv_timeout(Duration::from_millis(200));
+                let now = clock.elapsed().as_millis() as u64;
+                match message {
+                    Ok(Message::Do(action)) => action(&mut player, now),
+                    Ok(Message::Quit(done)) => {
+                        player.remember();
+                        write(&data, &player);
+                        let _ = done.send(());
+                        break;
+                    }
+                    Err(RecvTimeoutError::Disconnected) => break,
+                    Err(RecvTimeoutError::Timeout) => {}
+                }
+                let snapshot = player.tick(now);
+                if snapshot.save {
+                    write(&data, &player);
+                }
+                if let Ok(mut listed) = listed.lock() {
+                    listed.clone_from(&player.files().to_vec());
+                }
+                let fullscreen = app.get_webview_window("main").and_then(|w| w.is_fullscreen().ok()).unwrap_or(false);
+                let view = View {
+                    playlist_open: player.prefs.playlist_open,
+                    playlist_width: player.prefs.playlist_width,
+                    fullscreen,
+                    error: None,
+                    snapshot,
+                };
+                let _ = app.emit_to("controls", "snapshot", view);
+            }
+        });
+        let running = started.recv().unwrap_or(false);
+        Session {
+            tx: running.then_some(tx),
+            libvlc,
+            error: (!running).then(|| "ไม่พบ libVLC".to_string()),
+            files,
+            durations: Default::default(),
+        }
+    }
+
+    fn send(&self, action: impl FnOnce(&mut Player<VlcEngine>, u64) + Send + 'static) {
+        if let Some(tx) = &self.tx {
+            let _ = tx.send(Message::Do(Box::new(action)));
+        }
+    }
+
+    /// Records where the film is before the app goes away.
+    pub fn close(&self) {
+        let (done, finished) = mpsc::channel();
+        if self.tx.as_ref().is_some_and(|tx| tx.send(Message::Quit(done)).is_ok()) {
+            let _ = finished.recv_timeout(Duration::from_secs(3));
+        }
+    }
+}
+
+#[tauri::command]
+pub fn open_path(session: State<Session>, path: String) {
+    let path = PathBuf::from(path);
+    if playlist::is_video(&path) && path.is_file() {
+        session.send(move |player, now| player.open(&path, now));
+    }
+}
+
+#[tauri::command]
+pub fn toggle(session: State<Session>) {
+    session.send(|player, _| player.toggle());
+}
+
+#[tauri::command]
+pub fn seek_to(session: State<Session>, ms: i64) {
+    session.send(move |player, _| player.seek_to(ms));
+}
+
+#[tauri::command]
+pub fn seek_by(session: State<Session>, ms: i64) {
+    session.send(move |player, _| player.seek_by(ms));
+}
+
+#[tauri::command]
+pub fn set_volume(session: State<Session>, percent: i32) {
+    session.send(move |player, _| player.set_volume(percent));
+}
+
+#[tauri::command]
+pub fn toggle_mute(session: State<Session>) {
+    session.send(|player, _| player.toggle_mute());
+}
+
+#[tauri::command]
+pub fn set_rate(session: State<Session>, rate: f32) {
+    session.send(move |player, _| player.set_rate(rate));
+}
+
+#[tauri::command]
+pub fn select_audio(session: State<Session>, id: i32) {
+    session.send(move |player, _| player.select_audio(id));
+}
+
+#[tauri::command]
+pub fn select_subtitle(session: State<Session>, id: i32) {
+    session.send(move |player, _| player.select_subtitle(id));
+}
+
+#[tauri::command]
+pub fn step(session: State<Session>, offset: i32) {
+    session.send(move |player, now| player.step(offset, now));
+}
+
+#[tauri::command]
+pub fn cancel_next(session: State<Session>) {
+    session.send(|player, _| player.cancel_next());
+}
+
+#[tauri::command]
+pub fn set_playlist(session: State<Session>, open: bool, width: f64) {
+    session.send(move |player, _| {
+        player.prefs.playlist_open = open;
+        player.prefs.playlist_width = width;
+        player.prefs.clamp();
+        let _ = store::save(&data_folder().join("player.json"), &player.prefs);
+    });
+}
+
+#[tauri::command]
+pub async fn get_settings(session: State<'_, Session>) -> Result<Settings, String> {
+    let (tx, rx) = mpsc::channel();
+    session.send(move |player, _| {
+        let _ = tx.send(player.settings.clone());
+    });
+    Ok(rx.recv_timeout(Duration::from_secs(2)).unwrap_or_default())
+}
+
+#[tauri::command]
+pub fn set_settings(session: State<Session>, mut settings: Settings) {
+    settings.seek_step_seconds = settings.seek_step_seconds.clamp(1, 120);
+    session.send(move |player, _| {
+        player.settings = settings;
+        let _ = store::save(&data_folder().join("settings.json"), &player.settings);
+    });
+}
+
+#[tauri::command]
+pub fn toggle_fullscreen(window: WebviewWindow) {
+    if let Some(main) = window.get_webview_window("main") {
+        let full = main.is_fullscreen().unwrap_or(false);
+        let _ = main.set_fullscreen(!full);
+    }
+}
+
+#[tauri::command]
+pub fn drag_window(window: WebviewWindow) {
+    if let Some(main) = window.get_webview_window("main") {
+        if !main.is_fullscreen().unwrap_or(false) {
+            let _ = main.start_dragging();
+        }
+    }
+}
+
+#[tauri::command]
+pub fn startup_file() -> Option<String> {
+    std::env::args().nth(1)
+}
+
+#[tauri::command]
+pub fn startup_error(session: State<Session>) -> Option<String> {
+    session.error.clone()
+}
+
+/// Lengths of the files in the playlist, read once each on a second engine that never plays anything.
+#[tauri::command]
+pub async fn durations(session: State<'_, Session>) -> Result<Vec<Option<i64>>, String> {
+    let files = session.files.lock().map(|f| f.clone()).unwrap_or_default();
+    let (cache, libvlc) = (session.durations.clone(), session.libvlc.clone());
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut engine = None;
+        files
+            .iter()
+            .map(|file| {
+                if let Some(known) = cache.lock().ok().and_then(|c| c.get(file).copied()) {
+                    return known;
+                }
+                if engine.is_none() {
+                    engine = VlcEngine::new(&libvlc, 0, &[]).ok();
+                }
+                let length = engine.as_ref().and_then(|e| e.duration_ms(file));
+                if let Ok(mut cache) = cache.lock() {
+                    cache.insert(file.clone(), length);
+                }
+                length
+            })
+            .collect()
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
