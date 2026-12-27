@@ -1,6 +1,7 @@
 //! The "open videos with VioPlay" switch in the settings.
 
 use crate::session::data_folder;
+use std::path::Path;
 use vioplay_core::association;
 use windows_sys::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
 
@@ -16,6 +17,32 @@ pub fn association_state() -> bool {
     std::env::current_exe().is_ok_and(|exe| association::registered(association::SOFTWARE, &exe))
 }
 
+/// Writes the icons that are missing or from an older version; true when any was.
+fn write_icons(folder: &Path) -> std::io::Result<bool> {
+    std::fs::create_dir_all(folder)?;
+    let mut written = false;
+    for (name, bytes) in ICONS {
+        let file = folder.join(name);
+        if std::fs::read(&file).ok().as_deref() != Some(bytes) {
+            std::fs::write(file, bytes)?;
+            written = true;
+        }
+    }
+    Ok(written)
+}
+
+/// Explorer redraws the file icons.
+fn redraw() {
+    unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED as i32, SHCNF_IDLIST, std::ptr::null(), std::ptr::null()) };
+}
+
+/// At start: an app already offered to Windows brings its file icons up to date.
+pub fn refresh_icons() {
+    if association_state() && write_icons(&data_folder().join("icons")).unwrap_or(false) {
+        redraw();
+    }
+}
+
 #[tauri::command]
 pub fn set_association(on: bool) -> Result<(), String> {
     let done = (|| -> std::io::Result<()> {
@@ -23,13 +50,9 @@ pub fn set_association(on: bool) -> Result<(), String> {
             return association::unregister(association::SOFTWARE);
         }
         let icons = data_folder().join("icons");
-        std::fs::create_dir_all(&icons)?;
-        for (name, bytes) in ICONS {
-            std::fs::write(icons.join(name), bytes)?;
-        }
+        write_icons(&icons)?;
         association::register(association::SOFTWARE, &std::env::current_exe()?, &icons)
     })();
-    // Explorer redraws the file icons
-    unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED as i32, SHCNF_IDLIST, std::ptr::null(), std::ptr::null()) };
+    redraw();
     done.map_err(|e| e.kind().to_string())
 }

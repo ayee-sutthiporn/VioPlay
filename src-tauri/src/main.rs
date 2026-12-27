@@ -33,6 +33,7 @@ fn main() {
             app.manage(subtitles::Jobs::default());
             // what a job left behind when the app was killed
             let _ = std::fs::remove_dir_all(subtitles::temp());
+            association::refresh_icons();
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
