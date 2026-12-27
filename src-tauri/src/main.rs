@@ -4,6 +4,7 @@ mod ai;
 mod association;
 mod library;
 mod pictures;
+mod secret;
 mod session;
 mod windows;
 
@@ -27,6 +28,7 @@ fn main() {
             app.manage(windows::Video(video));
             app.manage(session::Session::start(app.handle().clone(), video));
             app.manage(pictures::Pictures::default());
+            app.manage(secret::Room::default());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -38,7 +40,8 @@ fn main() {
             library::edit_categories, library::lengths, pictures::picture, pictures::preview, session::set_hdr_to_sdr,
             session::delay_subtitle, session::delay_audio, session::set_aspect, session::set_picture_mode, session::set_adjust,
             session::set_audio_mode, session::add_subtitle, session::audio_devices, library::set_card, library::card_entry,
-            ai::ai_sort, ai::ai_name, ai::ai_models, association::association_state, association::set_association
+            secret::secret_state, secret::secret_unlock, secret::secret_lock, secret::secret_cards, secret::put_away,
+            secret::take_out, secret::encrypt, ai::ai_sort, ai::ai_name, ai::ai_models, association::association_state, association::set_association
         ])
         .run(tauri::generate_context!())
         .expect("error while running VioPlay");

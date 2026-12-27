@@ -1,0 +1,170 @@
+//! The room behind the password. It stays open only in memory, until it is left or the app ends.
+
+use crate::{
+    library::{change_catalog, main_folder, with_progress, CardView},
+    session::{data_folder, Session},
+};
+use serde::Serialize;
+use std::{
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
+};
+use tauri::State;
+use vioplay_core::{catalog::Entry, library, playlist, secret, store};
+
+#[derive(Default)]
+pub struct Room(AtomicBool);
+
+impl Room {
+    fn is_open(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+
+    /// What may be played or pictured now: films put away only while the room is open.
+    pub(crate) fn allows(&self, video: &Path) -> bool {
+        playlist::is_video(video) || (secret::is_secret(video) && self.is_open())
+    }
+}
+
+#[derive(Serialize)]
+pub struct RoomState {
+    password_set: bool,
+    open: bool,
+}
+
+fn lock_file() -> PathBuf {
+    data_folder().join("secret.json")
+}
+
+#[tauri::command]
+pub fn secret_state(room: State<Room>) -> RoomState {
+    RoomState { password_set: store::load::<secret::Lock>(&lock_file()).is_set(), open: room.is_open() }
+}
+
+/// The first password given becomes the password.
+#[tauri::command]
+pub async fn secret_unlock(room: State<'_, Room>, password: String) -> Result<bool, String> {
+    let right = tauri::async_runtime::spawn_blocking(move || {
+        let mut lock: secret::Lock = store::load(&lock_file());
+        let changed = if lock.is_set() {
+            if !lock.opens(&password) {
+                return Ok(false);
+            }
+            lock.upgrade(&password)
+        } else {
+            // a file that cannot be read must not be taken for "no password yet"
+            if lock_file().exists() || !lock.set(&password) {
+                return Ok(false);
+            }
+            true
+        };
+        if changed {
+            store::save(&lock_file(), &lock).map_err(|e| e.kind().to_string())?;
+        }
+        secret::open_room(&password);
+        Ok::<_, String>(true)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    if right {
+        room.0.store(true, Ordering::SeqCst);
+    }
+    Ok(right)
+}
+
+#[tauri::command]
+pub fn secret_lock(room: State<Room>, session: State<Session>) {
+    room.0.store(false, Ordering::SeqCst);
+    session.ask(|player| {
+        if player.current().is_some_and(secret::is_secret) {
+            player.close();
+        }
+    });
+    secret::shut_room();
+}
+
+#[tauri::command]
+pub async fn secret_cards(room: State<'_, Room>, session: State<'_, Session>) -> Result<Vec<CardView>, String> {
+    if !room.is_open() {
+        return Ok(Vec::new());
+    }
+    let (chosen, history) = session.ask(|p| (p.settings.main_folder.clone(), p.history.clone())).unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || with_progress(library::put_away(&main_folder(chosen)), &history))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+fn failures(failed: usize) -> Result<(), String> {
+    match failed {
+        0 => Ok(()),
+        n => Err(format!("ย้ายไม่ได้ {n} ไฟล์ (ไฟล์อาจเปิดอยู่ หรือมีชื่อซ้ำ)")),
+    }
+}
+
+async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work).await.map_err(|e| e.to_string())
+}
+
+fn sealing_lock() -> Result<secret::Lock, String> {
+    let lock: secret::Lock = store::load(&lock_file());
+    match lock.can_seal() {
+        true => Ok(lock),
+        false => Err("กด Ctrl + Shift + H เพื่อตั้งหรือใส่รหัสผ่านก่อนหนึ่งครั้ง".into()),
+    }
+}
+
+/// Encrypts the films, then takes what the app knew about them off the main page. No password is asked for.
+#[tauri::command]
+pub async fn put_away(session: State<'_, Session>, key: String, paths: Vec<String>) -> Result<(), String> {
+    let lock = std::sync::Arc::new(sealing_lock()?);
+    let mut failed = 0;
+    for path in paths.iter().map(PathBuf::from) {
+        session.forget_picture(&path);
+        let (from, lock) = (path.clone(), lock.clone());
+        match blocking(move || secret::hide(&from, &lock)).await? {
+            Ok(hidden) => {
+                change_catalog(|c| c.set(&path.to_string_lossy(), Entry::default()))?;
+                session.moved(path, hidden);
+            }
+            Err(_) => failed += 1,
+        }
+    }
+    if failed == 0 {
+        change_catalog(|c| c.set(&key, Entry::default()))?;
+    }
+    failures(failed)
+}
+
+/// Encrypts films that were put away when that only renamed them.
+#[tauri::command]
+pub async fn encrypt(room: State<'_, Room>, session: State<'_, Session>, paths: Vec<String>) -> Result<(), String> {
+    if !room.is_open() {
+        return Ok(());
+    }
+    let lock = std::sync::Arc::new(sealing_lock()?);
+    let mut failed = 0;
+    for path in paths.iter().map(PathBuf::from).filter(|p| secret::is_secret(p)) {
+        let (from, lock) = (path.clone(), lock.clone());
+        match blocking(move || secret::hide(&from, &lock)).await? {
+            Ok(hidden) => session.moved(path, hidden),
+            Err(_) => failed += 1,
+        }
+    }
+    failures(failed)
+}
+
+#[tauri::command]
+pub async fn take_out(room: State<'_, Room>, session: State<'_, Session>, paths: Vec<String>) -> Result<(), String> {
+    if !room.is_open() {
+        return Ok(());
+    }
+    let mut failed = 0;
+    for path in paths.iter().map(PathBuf::from) {
+        let from = path.clone();
+        match blocking(move || secret::reveal(&from)).await? {
+            Ok(shown) => session.moved(path, shown),
+            Err(_) => failed += 1,
+        }
+    }
+    failures(failed)
+}

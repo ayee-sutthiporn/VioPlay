@@ -21,7 +21,6 @@ const WAIT: Duration = Duration::from_secs(5);
 struct Api {
     new: unsafe extern "C" fn(c_int, *const *const c_char) -> P,
     release: unsafe extern "C" fn(P),
-    media_new_path: unsafe extern "C" fn(P, *const c_char) -> P,
     media_add_option: unsafe extern "C" fn(P, *const c_char),
     media_release: unsafe extern "C" fn(P),
     player_new: unsafe extern "C" fn(P) -> P,
@@ -99,7 +98,6 @@ impl Capture {
             let api = Api {
                 new: symbol!("libvlc_new"),
                 release: symbol!("libvlc_release"),
-                media_new_path: symbol!("libvlc_media_new_path"),
                 media_add_option: symbol!("libvlc_media_add_option"),
                 media_release: symbol!("libvlc_media_release"),
                 player_new: symbol!("libvlc_media_player_new"),
@@ -126,12 +124,12 @@ impl Capture {
         if !path.is_file() {
             return None;
         }
-        let name = CString::new(path.to_string_lossy().replace('/', "\\")).ok()?;
         let option = CString::new(format!(":start-time={:.3}", at_ms.max(0) as f64 / 1000.0)).ok()?;
         let frame = Box::new(Frame::default());
         let opaque = &*frame as *const Frame as P;
         unsafe {
-            let media = (self.api.media_new_path)(self.instance, name.as_ptr());
+            // `_source` lives until the player below is gone
+            let (media, _source) = crate::source::media(&self._libraries[0], self.instance, path);
             if media.is_null() {
                 return None;
             }

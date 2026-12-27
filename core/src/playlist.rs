@@ -1,3 +1,4 @@
+use crate::secret;
 use std::{cmp::Ordering, fs, path::{Path, PathBuf}};
 
 fn extension_in(path: &Path, allowed: &[&str]) -> bool {
@@ -12,8 +13,13 @@ pub fn is_video(path: &Path) -> bool {
     extension_in(path, &["mp4", "mkv", "avi", "mov"])
 }
 
+/// What the viewer reads for a file.
+pub fn title(path: &Path) -> String {
+    secret::plain(path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
 fn stem(path: &Path) -> String {
-    path.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default()
+    title(path).to_lowercase()
 }
 
 /// Digits compare as numbers, so E2 comes before E10.
@@ -65,16 +71,21 @@ pub fn episode_order(a: &Path, b: &Path) -> Ordering {
 }
 
 pub fn videos_beside(video: &Path) -> Vec<PathBuf> {
-    let mut videos: Vec<PathBuf> = files_beside(video).into_iter().filter(|p| is_video(p)).collect();
+    // films put away list each other, and are never listed with the rest
+    let same_room = if secret::is_secret(video) { secret::is_secret } else { is_video };
+    let mut videos: Vec<PathBuf> = files_beside(video).into_iter().filter(|p| same_room(p)).collect();
     videos.sort_by(|a, b| episode_order(a, b));
     videos
 }
 
 pub fn subtitles_for(video: &Path) -> Vec<PathBuf> {
+    if let Some(own) = secret::subtitles(video) {
+        return own;
+    }
     let files = files_beside(video);
     let name = stem(video);
     let fits = |subtitle: &str, video: &str| subtitle == video || subtitle.starts_with(&format!("{video}."));
-    let videos: Vec<String> = files.iter().filter(|p| is_video(p)).map(|p| stem(p)).collect();
+    let videos: Vec<String> = files.iter().filter(|p| is_video(p) || secret::is_secret(p)).map(|p| stem(p)).collect();
     files
         .into_iter()
         .filter(|p| extension_in(p, &["srt", "ass"]))
@@ -110,6 +121,19 @@ mod tests {
             fs::write(dir.path().join(name), b"x").unwrap();
         }
         assert_eq!(names(&subtitles_for(&dir.path().join("Show.E1.mp4"))), ["Show.E1.srt", "Show.E1.th.ass"]);
+    }
+
+    #[test]
+    fn a_film_put_away_keeps_its_subtitles_and_only_lists_others_put_away() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["Show.E1.mp4.vpd", "Show.E2.mp4.vpd", "Plain.mp4", "Show.E1.srt", "Show.E1.th.ass", "Show.E2.srt"] {
+            fs::write(dir.path().join(name), b"x").unwrap();
+        }
+        let first = dir.path().join("Show.E1.mp4.vpd");
+        assert_eq!(names(&subtitles_for(&first)), ["Show.E1.srt", "Show.E1.th.ass"]);
+        assert_eq!(names(&videos_beside(&first)), ["Show.E1.mp4.vpd", "Show.E2.mp4.vpd"]);
+        assert_eq!(names(&videos_beside(&dir.path().join("Plain.mp4"))), ["Plain.mp4"]);
+        assert_eq!(title(&first), "Show.E1");
     }
 
     #[test]

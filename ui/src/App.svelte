@@ -11,6 +11,7 @@
   import Icon from "./lib/Icon.svelte";
   import PlayerMenu from "./lib/PlayerMenu.svelte";
   import PicturePanel from "./lib/PicturePanel.svelte";
+  import SecretRoom from "./lib/SecretRoom.svelte";
 
   let view = $state<Snapshot>(empty);
   let settings = $state<Settings>({
@@ -25,8 +26,10 @@
   let menu = $state<{ x: number; y: number } | null>(null);
   let shifted = $state<string | null>(null);
   let shiftedTimer: number | undefined;
-  let screen = $state<"starting" | "library" | "player">("starting");
+  let screen = $state<"starting" | "library" | "player" | "secret">("starting");
   let library: ReturnType<typeof Library>;
+  let secret = $state(false); // the room is on screen, or the film playing came from it
+  let room = $state<ReturnType<typeof SecretRoom>>();
   let awake = $state(true);
   let startupError = $state<string | null>(null);
   let sleep: number | undefined;
@@ -54,7 +57,33 @@
     menu = null;
     if (view.fullscreen) await send("toggle_fullscreen");
     await send("close_player");
+    if (secret) {
+      screen = "secret";
+      room?.reload();
+    } else {
+      screen = "library";
+      library.reload();
+    }
+  }
+
+  /** Ctrl + Shift + H: in, or straight out from wherever the room's films are showing. */
+  async function toggleSecret() {
+    if (screen === "starting") return;
+    if (secret) return leaveSecret();
+    if (screen === "player") await toLibrary();
+    showSettings = false;
+    secret = true;
+    screen = "secret";
+  }
+
+  async function leaveSecret() {
+    if (screen === "player" && view.fullscreen) await send("toggle_fullscreen");
+    showPicture = false;
+    showSettings = false;
+    menu = null;
     screen = "library";
+    secret = false;
+    await send("secret_lock");
     library.reload();
   }
 
@@ -72,7 +101,13 @@
   }
 
   function keydown(e: KeyboardEvent) {
-    const typing = e.target instanceof HTMLInputElement && (e.target.type === "text" || e.target.type === "number");
+    if (e.ctrlKey && e.shiftKey && e.code === "KeyH") {
+      e.preventDefault();
+      if (!e.repeat) toggleSecret();
+      return;
+    }
+    if (screen === "secret" && e.code === "Escape") return room?.back();
+    const typing = e.target instanceof HTMLInputElement && ["text", "number", "password"].includes(e.target.type);
     if (e.altKey || typing) return;
     if (showSettings) { // Space and the arrows belong to the form
       if (e.code === "Escape") showSettings = false;
@@ -83,6 +118,7 @@
       else showPicture = false;
       return;
     }
+    if (screen === "secret") return;
     if (screen !== "player") {
       if (e.code === "Escape" || e.code === "Backspace") library.back();
       else if (e.ctrlKey && e.code === "KeyO") pickFile();
@@ -193,6 +229,9 @@
 
 <Library bind:this={library} hidden={screen !== "library"} onPlay={play} onSettings={() => (showSettings = true)}
          onOpenFile={pickFile} />
+{#if secret}
+  <SecretRoom bind:this={room} hidden={screen !== "secret"} onPlay={play} onLeave={leaveSecret} />
+{/if}
 {#if screen === "library" && startupError}<div class="notice">{startupError}</div>{/if}
 
 {#if showSettings}

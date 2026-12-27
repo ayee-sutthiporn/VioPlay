@@ -1,6 +1,6 @@
 //! Pictures for the cards and for the seek bar, handed to the page as data URLs.
 
-use crate::session::{data_folder, libvlc_folder, Session};
+use crate::{secret::Room, session::{data_folder, libvlc_folder, Session}};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use std::{
     fs,
@@ -8,7 +8,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 use tauri::State;
-use vioplay_core::{pictures, playlist};
+use vioplay_core::{pictures, secret};
 use vioplay_vlc::{ffmpeg, Capture};
 
 /// Cards and the seek bar each have their own, so a pointer on the bar never waits behind a folder of cards.
@@ -43,14 +43,23 @@ fn url(jpeg: Vec<u8>) -> String {
 
 /// The card's picture: a tenth of the way in, kept in the cache folder.
 #[tauri::command]
-pub async fn picture(session: State<'_, Session>, state: State<'_, Pictures>, path: String) -> Result<Option<String>, String> {
+pub async fn picture(
+    session: State<'_, Session>,
+    state: State<'_, Pictures>,
+    room: State<'_, Room>,
+    path: String,
+) -> Result<Option<String>, String> {
     let video = PathBuf::from(path);
-    if !playlist::is_video(&video) {
+    if !room.allows(&video) {
         return Ok(None);
     }
     let at = session.read_lengths(vec![video.clone()]).await?.first().copied().flatten().unwrap_or(0) / 10;
     let capture = state.cards.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        // a picture of a film put away is never written to the disk
+        if secret::is_secret(&video) {
+            return take(&capture, &video, at).map(url);
+        }
         let file = pictures::cached(&data_folder().join("cache").join("pictures"), &video, at)?;
         if let Ok(jpeg) = fs::read(&file) {
             return Some(url(jpeg));

@@ -17,7 +17,7 @@ pub struct History {
 
 impl History {
     fn key(path: &Path) -> String {
-        path.to_string_lossy().to_lowercase()
+        crate::secret::key(path)
     }
 
     pub fn start_ms(&self, path: &Path, length_ms: i64, auto_resume: bool) -> i64 {
@@ -29,6 +29,12 @@ impl History {
 
     pub fn get(&self, path: &Path) -> Option<Entry> {
         self.files.get(&Self::key(path)).copied()
+    }
+
+    pub fn rename(&mut self, from: &Path, to: &Path) {
+        if let Some(entry) = self.files.remove(&Self::key(from)) {
+            self.files.insert(Self::key(to), entry);
+        }
     }
 
     pub fn record(&mut self, path: &Path, position_ms: i64, length_ms: i64) {
@@ -51,5 +57,18 @@ mod tests {
         assert_eq!(h.start_ms(film, 100_000, false), 0);
         h.record(film, 95_000, 100_000);
         assert_eq!(h.start_ms(film, 100_000, true), 0);
+    }
+
+    #[test]
+    fn the_place_moves_with_a_film_put_away_without_its_name() {
+        let mut h = History::default();
+        let (plain, hidden) = (Path::new(r"C:\v\Film.mp4"), Path::new(r"C:\v\Film.mp4.vpd"));
+        h.record(plain, 40_000, 100_000);
+        h.rename(plain, hidden);
+        assert!(h.get(plain).is_none());
+        assert_eq!(h.start_ms(hidden, 100_000, true), 40_000);
+        assert!(!serde_json::to_string(&h).unwrap().to_lowercase().contains("film"));
+        h.rename(hidden, plain);
+        assert_eq!(h.start_ms(plain, 100_000, true), 40_000);
     }
 }

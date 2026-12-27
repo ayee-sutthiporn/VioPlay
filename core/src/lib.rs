@@ -15,3 +15,5 @@ pub mod lengths;
 pub mod picture;
 pub mod pictures;
 pub mod association;
+pub mod secret;
+pub mod vault;

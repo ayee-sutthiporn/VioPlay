@@ -1,8 +1,8 @@
-use crate::session::{data_folder, Session};
+use crate::{secret::Room, session::{data_folder, Session}};
 use serde::Serialize;
 use std::{path::{Path, PathBuf}, sync::Mutex};
 use tauri::State;
-use vioplay_core::{catalog::{Catalog, Entry}, categories::{self, Rule}, library::{self, Card}, store};
+use vioplay_core::{catalog::{Catalog, Entry}, categories::{self, Rule}, history::History, library::{self, Card}, store};
 
 #[derive(Serialize)]
 pub struct CardView {
@@ -19,6 +19,25 @@ pub struct Page {
     error: Option<String>,
     /// Every category a card can be moved to.
     categories: Vec<String>,
+}
+
+pub(crate) fn with_progress(cards: Vec<Card>, history: &History) -> Vec<CardView> {
+    cards
+        .into_iter()
+        .map(|card| {
+            let progress = card
+                .videos
+                .iter()
+                .map(|v| {
+                    history
+                        .get(Path::new(&v.path))
+                        .filter(|e| e.length_ms > 0)
+                        .map_or(0.0, |e| (e.position_ms as f32 / e.length_ms as f32).clamp(0.0, 1.0))
+                })
+                .collect();
+            CardView { card, progress }
+        })
+        .collect()
 }
 
 /// One writer of catalog.json at a time.
@@ -51,7 +70,7 @@ pub fn card_entry(key: String) -> Entry {
     load_catalog().get(&key)
 }
 
-fn main_folder(chosen: Option<String>) -> PathBuf {
+pub(crate) fn main_folder(chosen: Option<String>) -> PathBuf {
     chosen.map(PathBuf::from).unwrap_or_else(|| PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default()).join("Videos"))
 }
 
@@ -80,22 +99,9 @@ pub async fn get_library(session: State<'_, Session>) -> Result<Page, String> {
         let files = library::scan(&root);
         let catalog = load_catalog();
         let mut names: Vec<String> = rules.iter().map(|r| r.name.clone()).chain(catalog.categories().map(str::to_string)).collect();
-        let cards: Vec<CardView> = library::group(&root, files.as_deref().unwrap_or(&[]), &rules, &catalog)
-            .into_iter()
-            .map(|card| {
-                let progress = card
-                    .videos
-                    .iter()
-                    .map(|v| {
-                        history
-                            .get(Path::new(&v.path))
-                            .filter(|e| e.length_ms > 0)
-                            .map_or(0.0, |e| (e.position_ms as f32 / e.length_ms as f32).clamp(0.0, 1.0))
-                    })
-                    .collect();
-                CardView { card, progress }
-            })
-            .collect();
+        let cards = library::group(&root, files.as_deref().unwrap_or(&[]), &rules, &catalog)
+            ;
+        let cards = with_progress(cards, &history);
         names.extend(cards.iter().filter_map(|c| c.card.category.clone()));
         names.extend(["Movie", "Anime", "Series"].map(str::to_string));
         names.sort_by_key(|n| n.to_lowercase());
@@ -128,6 +134,10 @@ pub fn edit_categories(names: Vec<String>) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn lengths(session: State<'_, Session>, paths: Vec<String>) -> Result<Vec<Option<i64>>, String> {
-    session.read_lengths(paths.into_iter().map(PathBuf::from).collect()).await
+pub async fn lengths(session: State<'_, Session>, room: State<'_, Room>, paths: Vec<String>) -> Result<Vec<Option<i64>>, String> {
+    let files: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+    if !files.iter().all(|f| room.allows(f)) {
+        return Ok(vec![None; files.len()]);
+    }
+    session.read_lengths(files).await
 }

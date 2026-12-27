@@ -7,7 +7,8 @@ let last: Promise<unknown> = Promise.resolve();
 export function cardPicture(path: string): Promise<string | null> {
   let found = known.get(path);
   if (!found) {
-    found = last.then(() => send("picture", { path }) as Promise<string | null>).catch(() => null);
+    found = last.then(() => send("picture", { path }) as Promise<string | null>).catch(() => null)
+      .then((url) => (url === null && known.delete(path), url));
     last = found;
     known.set(path, found);
   }

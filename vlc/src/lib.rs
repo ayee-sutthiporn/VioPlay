@@ -1,11 +1,13 @@
 mod capture;
+mod serve;
+mod source;
 pub mod ffmpeg;
 
 pub use capture::Capture;
 
 use libloading::Library;
 use std::{ffi::{c_char, c_float, c_int, c_uint, c_void, CStr, CString}, path::{Path, PathBuf}, thread::sleep, time::Duration};
-use vioplay_core::{language::Track, player::{Engine, State, Status}, settings::EngineOptions};
+use vioplay_core::{language::Track, player::{Engine, State, Status}, secret, settings::EngineOptions};
 use windows_sys::Win32::{Foundation::RECT, UI::WindowsAndMessaging::GetClientRect};
 
 type P = *mut c_void;
@@ -43,7 +45,7 @@ macro_rules! api {
 api! {
     libvlc_new: fn(c_int, *const *const c_char) -> P;
     libvlc_release: fn(P);
-    libvlc_media_new_path: fn(P, *const c_char) -> P;
+    libvlc_media_player_add_slave: fn(P, c_int, *const c_char, c_int) -> c_int;
     libvlc_media_add_option: fn(P, *const c_char);
     libvlc_media_release: fn(P);
     libvlc_media_parse_with_options: fn(P, c_int, c_int) -> c_int;
@@ -94,6 +96,9 @@ pub struct VlcEngine {
     instance: P,
     player: P,
     subtitles: Vec<PathBuf>,
+    /// The film that is loaded, and what an encrypted one is read through.
+    film: PathBuf,
+    source: Option<Box<source::Source>>,
     volume: (u8, bool),
     rate: f32,
     just_opened: bool,
@@ -141,7 +146,7 @@ impl VlcEngine {
                 (api.libvlc_media_player_set_hwnd)(player, hwnd as P);
             }
             Ok(VlcEngine {
-                api, instance, player, subtitles: Vec::new(), volume: (100, false), rate: 1.0, just_opened: false, played: false,
+                api, instance, player, subtitles: Vec::new(), film: PathBuf::new(), source: None, volume: (100, false), rate: 1.0, just_opened: false, played: false,
                 hwnd, delays: (0, 0), aspect: "auto".into(), adjust: [1.0; 4], adjusting: false, equalizer: None, decoding: "any",
                 device: None, _libraries: [library, core],
             })
@@ -217,6 +222,17 @@ impl VlcEngine {
         }
     }
 
+    /// An encrypted subtitle is handed over from memory; any other by its path.
+    fn load_subtitle(&self, file: &Path) {
+        let Some((name, text)) = secret::read_subtitle(&self.film, file) else {
+            unsafe { (self.api.libvlc_video_set_subtitle_file)(self.player, c_path(file).as_ptr()) };
+            return;
+        };
+        if let Some(address) = serve::offer(&serve::ending(&name), text).and_then(|a| CString::new(a).ok()) {
+            unsafe { (self.api.libvlc_media_player_add_slave)(self.player, 0, address.as_ptr(), 0) };
+        }
+    }
+
     unsafe fn apply_delays(&self) {
         (self.api.libvlc_video_set_spu_delay)(self.player, self.delays.0 * 1000);
         (self.api.libvlc_audio_set_delay)(self.player, self.delays.1 * 1000);
@@ -224,11 +240,12 @@ impl VlcEngine {
 
     pub fn duration_ms(&self, path: &Path) -> Option<i64> {
         unsafe {
-            let media = (self.api.libvlc_media_new_path)(self.instance, c_path(path).as_ptr());
+            let (media, source) = source::media(&self._libraries[0], self.instance, path);
             if media.is_null() {
                 return None;
             }
-            (self.api.libvlc_media_parse_with_options)(media, 0, 5_000);
+            // media read through callbacks counts as not local, and is only parsed when that is asked for too
+            (self.api.libvlc_media_parse_with_options)(media, source.is_some() as c_int, 5_000);
             for _ in 0..120 {
                 if (self.api.libvlc_media_get_parsed_status)(media) != 0 {
                     break;
@@ -236,7 +253,11 @@ impl VlcEngine {
                 sleep(Duration::from_millis(50));
             }
             let duration = (self.api.libvlc_media_get_duration)(media);
+            let done = (self.api.libvlc_media_get_parsed_status)(media) != 0;
             (self.api.libvlc_media_release)(media);
+            if !done {
+                std::mem::forget(source); // still being read
+            }
             (duration > 0).then_some(duration)
         }
     }
@@ -288,7 +309,8 @@ impl Engine for VlcEngine {
     fn open(&mut self, path: &Path, start_ms: i64, subtitles: &[PathBuf]) {
         unsafe {
             (self.api.libvlc_media_player_stop)(self.player);
-            let media = (self.api.libvlc_media_new_path)(self.instance, c_path(path).as_ptr());
+            serve::clear();
+            let (media, source) = source::media(&self._libraries[0], self.instance, path);
             if media.is_null() {
                 return;
             }
@@ -307,7 +329,10 @@ impl Engine for VlcEngine {
             (self.api.libvlc_media_player_set_media)(self.player, media);
             (self.api.libvlc_media_release)(media);
             (self.api.libvlc_media_player_play)(self.player);
+            // only now does the player no longer use the one before
+            self.source = source;
         }
+        self.film = path.to_path_buf();
         self.subtitles = subtitles.to_vec(); // added once playback has started
         self.just_opened = true;
         self.played = false;
@@ -372,7 +397,7 @@ impl Engine for VlcEngine {
         };
         if state == State::Playing && std::mem::take(&mut self.just_opened) {
             for file in std::mem::take(&mut self.subtitles) {
-                unsafe { (self.api.libvlc_video_set_subtitle_file)(self.player, c_path(&file).as_ptr()) };
+                self.load_subtitle(&file);
             }
             // audio output exists only now: apply what was asked before it did
             let ((percent, muted), rate) = (self.volume, self.rate);

@@ -51,14 +51,17 @@
     if (typeof path === "string") { await send("set_main_folder", { path }); await reload(); }
   }
 
+  // moving a film away is only offered with Ctrl+Shift held, so the usual menu gives nothing away
+  const at = (e: MouseEvent) => ({ x: e.clientX, y: e.clientY, offer: e.ctrlKey && e.shiftKey });
   const tile = (card: Card) => ({
     key: card.series ? card.key : card.videos[0].path,
     video: card.videos[0].path,
     title: card.title,
     note: card.series ? `${card.videos.length} ตอน` : "",
     progress: card.series ? card.progress.filter((p) => p >= 0.95).length / card.videos.length : card.progress[0],
-    menu: (x: number, y: number) =>
-      (menu = { key: card.key, title: card.title, named: card.named, fileTitle: card.file_title, card, x, y }),
+    menu: (e: MouseEvent) =>
+      (menu = { key: card.key, title: card.title, named: card.named, fileTitle: card.file_title, card, ...at(e),
+               paths: card.videos.map((v) => v.path) }),
     pick: () => {
       if (!card.series) return onPlay(card.videos[0].path);
       openKey = card.key;
@@ -69,9 +72,19 @@
     card.videos.map((v, i) => {
       const file = v.path.replace(/^.*[\\/]/, "").replace(/\.[^.]*$/, "");
       return { key: v.path, video: v.path, title: v.title, note: "", progress: card.progress[i], pick: () => onPlay(v.path),
-               menu: (x: number, y: number) =>
-                 (menu = { key: v.path, title: v.title, named: v.title !== file, fileTitle: file, card: null, x, y }) };
+               menu: (e: MouseEvent) =>
+                 (menu = { key: v.path, title: v.title, named: v.title !== file, fileTitle: file, card: null, ...at(e), paths: [v.path] }) };
     });
+
+  async function putAway(key: string, paths: string[]) {
+    problem = null;
+    try {
+      await send("put_away", { key, paths });
+    } catch (e) {
+      problem = String(e);
+    }
+    await reload();
+  }
 
   type Item = { key: string; name: string };
   /** Asks about a few cards at a time and shows each batch as it comes, so stopping loses nothing. */
@@ -143,6 +156,7 @@
   </div>
   {#if menu}
     <CardMenu target={menu} categories={page.categories} onClose={() => (menu = null)} onChanged={reload}
+              onPutAway={() => menu && putAway(menu.key, menu.paths)}
               onAiName={() => menu && inBatches("AI กำลังตั้งชื่อ", [{ key: menu.key, name: menu.fileTitle }], 1, "ai_name", { replace: true })} />
   {/if}
 </div>

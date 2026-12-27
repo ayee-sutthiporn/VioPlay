@@ -3,7 +3,7 @@
   import Icon from "./Icon.svelte";
   import Thumb from "./Thumb.svelte";
 
-  export interface Tile { key: string; video: string; title: string; note: string; progress: number; pick: () => void; menu: (x: number, y: number) => void }
+  export interface Tile { key: string; video: string; title: string; note: string; progress: number; pick: () => void; menu: (e: MouseEvent) => void }
   let { tiles, lengths, slide }: { tiles: Tile[]; lengths: Record<string, number | null>; slide: boolean } = $props();
   let row: HTMLElement;
   const move = (direction: number) => row.scrollBy({ left: direction * Math.max(row.clientWidth - 120, 120), behavior: "smooth" });
@@ -13,7 +13,7 @@
   <div class={["cards", { slide }]} bind:this={row}>
     {#each tiles as tile (tile.key)}
       <button class="card" title={tile.title} onclick={tile.pick}
-              oncontextmenu={(e) => { e.preventDefault(); tile.menu(e.clientX, e.clientY); }}>
+              oncontextmenu={(e) => { e.preventDefault(); tile.menu(e); }}>
         <span class="picture">
           <span class="play"><Icon name="play" size={34} /></span>
           <Thumb path={tile.video} />

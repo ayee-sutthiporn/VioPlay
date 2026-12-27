@@ -361,7 +361,7 @@ impl<E: Engine> Player<E> {
             state: status.state,
             time_ms: status.time_ms,
             length_ms: status.length_ms,
-            title: self.current.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
+            title: self.current.as_deref().map(playlist::title).unwrap_or_default(),
             volume: self.prefs.volume,
             muted: self.prefs.muted,
             rate: self.prefs.rate,
@@ -370,7 +370,7 @@ impl<E: Engine> Player<E> {
             subtitles: self.engine.subtitle_tracks(),
             subtitle_id: self.subtitle_id,
             playlist: self.files.iter().map(|f| Item {
-                name: f.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
+                name: playlist::title(f),
                 current: Some(f) == self.current.as_ref(),
             }).collect(),
             next_in_seconds: self.next_at.map(|at| at.saturating_sub(now_ms).div_ceil(1000)),

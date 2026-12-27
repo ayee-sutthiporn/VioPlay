@@ -1,6 +1,6 @@
 //! The main page: what is in the folder, as cards. Nothing here changes a file.
 
-use crate::{catalog::Catalog, categories::{self, Rule}, playlist, title::sort_key};
+use crate::{catalog::Catalog, categories::{self, Rule}, playlist, secret, title::sort_key};
 use regex::Regex;
 use serde::Serialize;
 use std::{collections::BTreeMap, fs, path::{Path, PathBuf}, sync::LazyLock};
@@ -25,8 +25,32 @@ static NUMBERED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d+_(.+)$").ex
 static QUALITY_OR_SEASON: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)^(\d{3,4}p|4k|8k|uhd|hd|season ?\d+|s\d+)$").expect("pattern"));
 
-/// Links and junctions are not followed, so a folder that points back at itself cannot loop.
 pub fn scan(root: &Path) -> Option<Vec<PathBuf>> {
+    files(root, playlist::is_video)
+}
+
+/// The cards of the films put away: by folder like the main page, with no names or categories of the app's.
+pub fn put_away(root: &Path) -> Vec<Card> {
+    let hidden = files(root, secret::is_secret).unwrap_or_default();
+    for film in &hidden {
+        let _ = crate::vault::recover(film);
+    }
+    let shown: Vec<PathBuf> = hidden.iter().map(|p| secret::plain(p)).collect();
+    let back = |path: &mut String| {
+        if let Some(found) = shown.iter().position(|p| p.to_string_lossy() == path.as_str()) {
+            *path = hidden[found].to_string_lossy().into_owned();
+        }
+    };
+    let mut cards = group(root, &shown, &[], &Catalog::default());
+    for card in &mut cards {
+        back(&mut card.key);
+        card.videos.iter_mut().for_each(|v| back(&mut v.path));
+    }
+    cards
+}
+
+/// Links and junctions are not followed, so a folder that points back at itself cannot loop.
+fn files(root: &Path, wanted: fn(&Path) -> bool) -> Option<Vec<PathBuf>> {
     if !root.is_dir() {
         return None;
     }
@@ -37,7 +61,7 @@ pub fn scan(root: &Path) -> Option<Vec<PathBuf>> {
             let Ok(kind) = entry.file_type() else { continue };
             if kind.is_dir() {
                 folders.push(entry.path());
-            } else if kind.is_file() && playlist::is_video(&entry.path()) {
+            } else if kind.is_file() && wanted(&entry.path()) {
                 videos.push(entry.path());
             }
         }
@@ -183,6 +207,20 @@ mod tests {
         }
         assert_eq!(scan(dir.path()).unwrap().len(), 2);
         assert!(scan(&dir.path().join("gone")).is_none());
+    }
+
+    #[test]
+    fn films_put_away_are_listed_only_on_their_own() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("Show")).unwrap();
+        for name in ["a.mp4", "b.mp4.vpd", r"Show\1.mp4.vpd", r"Show\2.mp4.vpd"] {
+            std::fs::write(dir.path().join(name), "").unwrap();
+        }
+        assert_eq!(scan(dir.path()).unwrap().len(), 1);
+        let cards = put_away(dir.path());
+        assert_eq!(cards.iter().map(|c| (c.title.as_str(), c.series)).collect::<Vec<_>>(), [("Show", true), ("b", false)]);
+        assert!(cards[1].videos[0].path.ends_with("b.mp4.vpd") && cards[1].key.ends_with("b.mp4.vpd"));
+        assert!(cards[0].key.ends_with("Show") && cards[0].videos[1].path.ends_with("2.mp4.vpd"));
     }
 
     #[test]

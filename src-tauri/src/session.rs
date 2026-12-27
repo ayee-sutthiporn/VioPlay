@@ -14,6 +14,7 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use vioplay_core::{
     import,
     lengths::Lengths,
+    pictures,
     player::{Player, Snapshot},
     playlist,
     settings::{Prefs, Settings},
@@ -21,6 +22,7 @@ use vioplay_core::{
 };
 use vioplay_core::settings::EngineOptions;
 use vioplay_vlc::{AudioDevice, VlcEngine};
+use crate::secret::Room;
 
 type Action = Box<dyn FnOnce(&mut Player<VlcEngine>, u64) + Send>;
 
@@ -183,6 +185,25 @@ impl Session {
         .map_err(|e| e.to_string())
     }
 
+    /// Removes the card picture of a film from the disk, before the film is renamed.
+    pub(crate) fn forget_picture(&self, video: &Path) {
+        let Ok(mut known) = self.lengths.lock() else { return };
+        let at = known.get(video).unwrap_or(0) / 10;
+        if let Some(file) = pictures::cached(&data_folder().join("cache").join("pictures"), video, at) {
+            let _ = std::fs::remove_file(file);
+        }
+        known.forget(video);
+        let _ = store::save(&data_folder().join("cache").join("lengths.json"), &*known);
+    }
+
+    /// A film was renamed: its place goes with it.
+    pub(crate) fn moved(&self, from: PathBuf, to: PathBuf) {
+        self.ask(move |player| {
+            player.history.rename(&from, &to);
+            let _ = store::save(&data_folder().join("history.json"), &player.history);
+        });
+    }
+
     /// Records where the film is before the app goes away.
     pub fn close(&self) {
         let (done, finished) = mpsc::channel();
@@ -193,9 +214,9 @@ impl Session {
 }
 
 #[tauri::command]
-pub fn open_path(session: State<Session>, path: String) {
+pub fn open_path(session: State<Session>, room: State<Room>, path: String) {
     let path = PathBuf::from(path);
-    if playlist::is_video(&path) && path.is_file() {
+    if room.allows(&path) && path.is_file() {
         session.send(move |player, now| player.open(&path, now));
     }
 }
