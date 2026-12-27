@@ -1,0 +1,102 @@
+use std::{cmp::Ordering, fs, path::{Path, PathBuf}};
+
+fn extension_in(path: &Path, allowed: &[&str]) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| allowed.iter().any(|a| e.eq_ignore_ascii_case(a)))
+}
+
+pub fn is_video(path: &Path) -> bool {
+    extension_in(path, &["mp4", "mkv", "avi", "mov"])
+}
+
+fn stem(path: &Path) -> String {
+    path.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default()
+}
+
+/// Digits compare as numbers, so E2 comes before E10.
+fn natural(a: &str, b: &str) -> Ordering {
+    let (mut a, mut b) = (a.chars().peekable(), b.chars().peekable());
+    loop {
+        match (a.peek().copied(), b.peek().copied()) {
+            (None, None) => return Ordering::Equal,
+            (None, _) => return Ordering::Less,
+            (_, None) => return Ordering::Greater,
+            (Some(x), Some(y)) if x.is_ascii_digit() && y.is_ascii_digit() => {
+                let take = |it: &mut std::iter::Peekable<std::str::Chars>| {
+                    let mut n = String::new();
+                    while let Some(c) = it.peek().copied().filter(char::is_ascii_digit) {
+                        n.push(c);
+                        it.next();
+                    }
+                    n.trim_start_matches('0').to_string()
+                };
+                let (m, n) = (take(&mut a), take(&mut b));
+                match m.len().cmp(&n.len()).then_with(|| m.cmp(&n)) {
+                    Ordering::Equal => {}
+                    other => return other,
+                }
+            }
+            (Some(x), Some(y)) => match x.to_lowercase().cmp(y.to_lowercase()) {
+                Ordering::Equal => {
+                    a.next();
+                    b.next();
+                }
+                other => return other,
+            },
+        }
+    }
+}
+
+fn files_beside(video: &Path) -> Vec<PathBuf> {
+    let Some(folder) = video.parent() else { return Vec::new() };
+    let Ok(entries) = fs::read_dir(folder) else { return Vec::new() };
+    let mut files: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.is_file()).collect();
+    files.sort_by(|a, b| natural(&a.to_string_lossy(), &b.to_string_lossy()));
+    files
+}
+
+pub fn videos_beside(video: &Path) -> Vec<PathBuf> {
+    files_beside(video).into_iter().filter(|p| is_video(p)).collect()
+}
+
+pub fn subtitles_for(video: &Path) -> Vec<PathBuf> {
+    let files = files_beside(video);
+    let name = stem(video);
+    let fits = |subtitle: &str, video: &str| subtitle == video || subtitle.starts_with(&format!("{video}."));
+    let videos: Vec<String> = files.iter().filter(|p| is_video(p)).map(|p| stem(p)).collect();
+    files
+        .into_iter()
+        .filter(|p| extension_in(p, &["srt", "ass"]))
+        .filter(|p| {
+            let s = stem(p);
+            fits(&s, &name) && !videos.iter().any(|v| v.len() > name.len() && fits(&s, v))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn names(paths: &[PathBuf]) -> Vec<String> {
+        paths.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect()
+    }
+
+    #[test]
+    fn lists_the_videos_of_the_folder_in_natural_order() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["E10.mp4", "E2.MKV", "E1.mp4", "notes.txt"] {
+            fs::write(dir.path().join(name), b"x").unwrap();
+        }
+        assert_eq!(names(&videos_beside(&dir.path().join("E2.MKV"))), ["E1.mp4", "E2.MKV", "E10.mp4"]);
+    }
+
+    #[test]
+    fn a_subtitle_belongs_to_the_longest_video_name_it_fits() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["Show.E1.mp4", "Show.E1.5.mp4", "Show.E1.srt", "Show.E1.th.ass", "Show.E1.5.srt"] {
+            fs::write(dir.path().join(name), b"x").unwrap();
+        }
+        assert_eq!(names(&subtitles_for(&dir.path().join("Show.E1.mp4"))), ["Show.E1.srt", "Show.E1.th.ass"]);
+    }
+}

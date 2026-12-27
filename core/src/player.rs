@@ -1,0 +1,385 @@
+use crate::{history::History, language::{self, Track}, playlist, settings::{Prefs, Settings}};
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+
+const SAVE_EVERY_MS: u64 = 10_000;
+const NEXT_AFTER_MS: u64 = 10_000;
+
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum State { #[default] Idle, Opening, Playing, Paused, Ended, Failed }
+
+#[derive(Clone, Copy)]
+pub struct Status { pub state: State, pub time_ms: i64, pub length_ms: i64 }
+
+pub trait Engine {
+    fn open(&mut self, path: &Path, start_ms: i64, subtitles: &[PathBuf]);
+    fn set_paused(&mut self, paused: bool);
+    fn stop(&mut self);
+    fn seek(&mut self, ms: i64);
+    fn set_volume(&mut self, percent: u8, muted: bool);
+    fn set_rate(&mut self, rate: f32);
+    fn audio_tracks(&mut self) -> Vec<Track>;
+    fn subtitle_tracks(&mut self) -> Vec<Track>;
+    fn set_audio(&mut self, id: i32);
+    fn set_subtitle(&mut self, id: i32);
+    fn status(&mut self) -> Status;
+}
+
+#[derive(Serialize, Clone)]
+pub struct Item { pub name: String, pub current: bool }
+
+#[derive(Serialize, Clone, Default)]
+pub struct Snapshot {
+    pub state: State,
+    pub time_ms: i64,
+    pub length_ms: i64,
+    pub title: String,
+    pub volume: u8,
+    pub muted: bool,
+    pub rate: f32,
+    pub audio: Vec<Track>,
+    pub audio_id: Option<i32>,
+    pub subtitles: Vec<Track>,
+    pub subtitle_id: i32,
+    pub playlist: Vec<Item>,
+    pub next_in_seconds: Option<u64>,
+    pub save: bool,
+}
+
+pub struct Player<E: Engine> {
+    pub engine: E,
+    pub settings: Settings,
+    pub prefs: Prefs,
+    pub history: History,
+    files: Vec<PathBuf>,
+    current: Option<PathBuf>,
+    tracks_applied: bool,
+    audio_id: Option<i32>,
+    subtitle_id: i32,
+    next_at: Option<u64>,
+    ended: bool,
+    saved_at: u64,
+}
+
+impl<E: Engine> Player<E> {
+    pub fn new(engine: E, settings: Settings, mut prefs: Prefs, history: History) -> Self {
+        prefs.clamp();
+        Player {
+            engine, settings, prefs, history, files: Vec::new(), current: None, tracks_applied: false,
+            audio_id: None, subtitle_id: -1, next_at: None, ended: false, saved_at: 0,
+        }
+    }
+
+    pub fn open(&mut self, path: &Path, now_ms: u64) {
+        self.remember();
+        self.files = playlist::videos_beside(path);
+        let start = self.history.start_ms(path, 0, self.settings.auto_resume);
+        self.current = Some(path.to_path_buf());
+        self.tracks_applied = false;
+        self.audio_id = None;
+        self.subtitle_id = -1;
+        self.next_at = None;
+        self.ended = false;
+        self.saved_at = now_ms;
+        self.engine.open(path, start, &playlist::subtitles_for(path));
+        self.engine.set_volume(self.prefs.volume, self.prefs.muted);
+        self.engine.set_rate(self.prefs.rate);
+    }
+
+    pub fn toggle(&mut self) {
+        self.cancel_next();
+        match self.engine.status().state {
+            State::Playing => self.engine.set_paused(true),
+            State::Paused => self.engine.set_paused(false),
+            State::Ended => {
+                if let Some(path) = self.current.clone() {
+                    self.open(&path, self.saved_at);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn seek_to(&mut self, ms: i64) {
+        self.cancel_next();
+        let length = self.engine.status().length_ms;
+        self.engine.seek(if length > 0 { ms.clamp(0, length) } else { ms.max(0) });
+    }
+
+    pub fn seek_by(&mut self, ms: i64) {
+        let now = self.engine.status().time_ms;
+        self.seek_to(now.saturating_add(ms));
+    }
+
+    pub fn set_volume(&mut self, percent: i32) {
+        self.cancel_next();
+        self.prefs.volume = percent.clamp(0, 100) as u8;
+        self.prefs.muted = false;
+        self.engine.set_volume(self.prefs.volume, false);
+    }
+
+    pub fn toggle_mute(&mut self) {
+        self.cancel_next();
+        self.prefs.muted = !self.prefs.muted;
+        self.engine.set_volume(self.prefs.volume, self.prefs.muted);
+    }
+
+    pub fn set_rate(&mut self, rate: f32) {
+        self.cancel_next();
+        self.prefs.rate = rate;
+        self.prefs.clamp();
+        self.engine.set_rate(self.prefs.rate);
+    }
+
+    pub fn select_audio(&mut self, id: i32) {
+        self.cancel_next();
+        if let Some(track) = self.engine.audio_tracks().into_iter().find(|t| t.id == id) {
+            self.prefs.audio_language = track.language;
+            self.audio_id = Some(id);
+            self.engine.set_audio(id);
+        }
+    }
+
+    pub fn select_subtitle(&mut self, id: i32) {
+        self.cancel_next();
+        self.prefs.subtitles_on = Some(id >= 0);
+        if let Some(track) = self.engine.subtitle_tracks().into_iter().find(|t| t.id == id) {
+            self.prefs.subtitle_language = track.language;
+        }
+        self.subtitle_id = id;
+        self.engine.set_subtitle(id);
+    }
+
+    pub fn step(&mut self, offset: i32, now_ms: u64) {
+        if let Some(path) = self.neighbour(offset) {
+            self.open(&path, now_ms);
+        }
+    }
+
+    fn neighbour(&self, offset: i32) -> Option<PathBuf> {
+        let current = self.current.as_ref()?;
+        let index = self.files.iter().position(|f| f == current)? as i64 + offset as i64;
+        usize::try_from(index).ok().and_then(|i| self.files.get(i)).cloned()
+    }
+
+    pub fn cancel_next(&mut self) {
+        self.next_at = None;
+    }
+
+    pub fn remember(&mut self) {
+        let status = self.engine.status();
+        if let Some(path) = &self.current {
+            if status.time_ms > 0 {
+                self.history.record(path, status.time_ms, status.length_ms);
+            }
+        }
+    }
+
+    fn apply_tracks(&mut self) {
+        let audio = self.engine.audio_tracks();
+        let subtitles = self.engine.subtitle_tracks();
+        if audio.is_empty() && subtitles.is_empty() {
+            return; // not known yet
+        }
+        self.tracks_applied = true;
+        let remembered: Vec<String> = self.prefs.audio_language.iter().cloned().collect();
+        let id = language::choose(&audio, &remembered)
+            .or_else(|| language::choose(&audio, &self.settings.audio_languages))
+            .or_else(|| audio.first().map(|t| t.id));
+        if let Some(id) = id {
+            self.audio_id = Some(id);
+            self.engine.set_audio(id);
+        }
+
+        let remembered: Vec<String> = self.prefs.subtitle_language.iter().cloned().collect();
+        let preferred = language::choose(&subtitles, &remembered)
+            .or_else(|| language::choose(&subtitles, &self.settings.subtitle_languages));
+        self.subtitle_id = match self.prefs.subtitles_on {
+            Some(false) => -1,
+            Some(true) => preferred.or_else(|| subtitles.first().map(|t| t.id)).unwrap_or(-1),
+            None => preferred.unwrap_or(-1),
+        };
+        self.engine.set_subtitle(self.subtitle_id);
+    }
+
+    pub fn tick(&mut self, now_ms: u64) -> Snapshot {
+        let status = self.engine.status();
+        if !self.tracks_applied && status.state == State::Playing {
+            self.apply_tracks();
+        }
+
+        let mut save = false;
+        if self.current.is_some() && now_ms.saturating_sub(self.saved_at) >= SAVE_EVERY_MS {
+            self.remember();
+            self.saved_at = now_ms;
+            save = true;
+        }
+
+        if status.state == State::Ended && !self.ended {
+            self.ended = true;
+            if let Some(path) = &self.current {
+                self.history.record(path, status.length_ms, status.length_ms);
+            }
+            save = true;
+            if self.settings.auto_next && self.neighbour(1).is_some() {
+                self.next_at = Some(now_ms + NEXT_AFTER_MS);
+            }
+        }
+
+        if self.next_at.is_some_and(|at| now_ms >= at) {
+            self.next_at = None;
+            self.step(1, now_ms);
+        }
+
+        Snapshot {
+            state: status.state,
+            time_ms: status.time_ms,
+            length_ms: status.length_ms,
+            title: self.current.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
+            volume: self.prefs.volume,
+            muted: self.prefs.muted,
+            rate: self.prefs.rate,
+            audio: self.engine.audio_tracks(),
+            audio_id: self.audio_id,
+            subtitles: self.engine.subtitle_tracks(),
+            subtitle_id: self.subtitle_id,
+            playlist: self.files.iter().map(|f| Item {
+                name: f.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
+                current: Some(f) == self.current.as_ref(),
+            }).collect(),
+            next_in_seconds: self.next_at.map(|at| at.saturating_sub(now_ms).div_ceil(1000)),
+            save,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[derive(Default)]
+    struct Fake { calls: Vec<String>, state: Option<State>, time: i64, length: i64, audio: Vec<Track>, subs: Vec<Track> }
+
+    impl Engine for Fake {
+        fn open(&mut self, path: &Path, start_ms: i64, _: &[PathBuf]) {
+            self.calls.push(format!("open {} {start_ms}", path.file_name().unwrap().to_string_lossy()));
+            self.state = Some(State::Playing);
+        }
+        fn set_paused(&mut self, p: bool) { self.state = Some(if p { State::Paused } else { State::Playing }); }
+        fn stop(&mut self) { self.calls.push("stop".into()); }
+        fn seek(&mut self, ms: i64) { self.calls.push(format!("seek {ms}")); self.time = ms; }
+        fn set_volume(&mut self, v: u8, m: bool) { self.calls.push(format!("volume {v} {m}")); }
+        fn set_rate(&mut self, _: f32) {}
+        fn audio_tracks(&mut self) -> Vec<Track> { self.audio.clone() }
+        fn subtitle_tracks(&mut self) -> Vec<Track> { self.subs.clone() }
+        fn set_audio(&mut self, id: i32) { self.calls.push(format!("audio {id}")); }
+        fn set_subtitle(&mut self, id: i32) { self.calls.push(format!("subtitle {id}")); }
+        fn status(&mut self) -> Status {
+            Status { state: self.state.unwrap_or(State::Idle), time_ms: self.time, length_ms: self.length }
+        }
+    }
+
+    fn track(id: i32, language: &str) -> Track { Track { id, label: language.into(), language: Some(language.into()) } }
+
+    fn folder() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("E1.mp4"), dir.path().join("E2.mp4"));
+        fs::write(&a, b"x").unwrap();
+        fs::write(&b, b"x").unwrap();
+        (dir, a, b)
+    }
+
+    fn player() -> Player<Fake> {
+        Player::new(Fake { length: 100_000, ..Fake::default() }, Settings::default(), Prefs::default(), History::default())
+    }
+
+    #[test]
+    fn opens_where_it_was_left() {
+        let (_dir, a, _) = folder();
+        let mut p = player();
+        p.history.record(&a, 40_000, 100_000);
+        p.open(&a, 0);
+        assert!(p.engine.calls.contains(&"open E1.mp4 40000".to_string()));
+    }
+
+    #[test]
+    fn applies_the_preferred_tracks_once_they_appear() {
+        let (_dir, a, _) = folder();
+        let mut p = player();
+        p.open(&a, 0);
+        p.tick(100);
+        p.engine.audio = vec![track(1, "eng"), track(2, "tha")];
+        p.engine.subs = vec![track(3, "tha")];
+        p.tick(200);
+        p.tick(300);
+        assert_eq!(p.engine.calls.iter().filter(|c| *c == "audio 2").count(), 1);
+        assert!(p.engine.calls.contains(&"subtitle 3".to_string()));
+    }
+
+    #[test]
+    fn subtitles_turned_off_stay_off_for_the_next_file() {
+        let (_dir, a, b) = folder();
+        let mut p = player();
+        p.engine.subs = vec![track(3, "tha")];
+        p.open(&a, 0);
+        p.tick(100);
+        p.select_subtitle(-1);
+        p.engine.calls.clear();
+        p.open(&b, 200);
+        p.tick(300);
+        assert!(p.engine.calls.contains(&"subtitle -1".to_string()));
+    }
+
+    #[test]
+    fn volume_stays_between_0_and_100_and_unmutes() {
+        let mut p = player();
+        p.toggle_mute();
+        p.set_volume(130);
+        assert_eq!((p.prefs.volume, p.prefs.muted), (100, false));
+        p.set_volume(-5);
+        assert_eq!(p.prefs.volume, 0);
+    }
+
+    #[test]
+    fn seeking_stays_inside_the_film() {
+        let (_dir, a, _) = folder();
+        let mut p = player();
+        p.open(&a, 0);
+        p.seek_by(-5_000);
+        p.seek_by(500_000);
+        assert!(p.engine.calls.contains(&"seek 0".to_string()));
+        assert!(p.engine.calls.contains(&"seek 100000".to_string()));
+    }
+
+    #[test]
+    fn the_next_episode_starts_after_ten_seconds_unless_cancelled() {
+        let (_dir, a, _) = folder();
+        let mut p = player();
+        p.open(&a, 0);
+        p.engine.state = Some(State::Ended);
+        assert_eq!(p.tick(1_000).next_in_seconds, Some(10));
+        assert_eq!(p.tick(6_000).next_in_seconds, Some(5));
+        p.tick(11_000);
+        assert!(p.engine.calls.iter().any(|c| c.starts_with("open E2.mp4")));
+
+        p.open(&a, 20_000);
+        p.engine.state = Some(State::Ended);
+        p.tick(21_000);
+        p.cancel_next();
+        assert_eq!(p.tick(40_000).next_in_seconds, None);
+    }
+
+    #[test]
+    fn asks_to_be_saved_every_ten_seconds() {
+        let (_dir, a, _) = folder();
+        let mut p = player();
+        p.open(&a, 0);
+        p.engine.time = 7_000;
+        assert!(!p.tick(9_000).save);
+        assert!(p.tick(10_000).save);
+        assert_eq!(p.history.start_ms(&a, 100_000, true), 7_000);
+        assert!(!p.tick(12_000).save);
+    }
+}
