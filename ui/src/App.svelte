@@ -12,6 +12,7 @@
   import PlayerMenu from "./lib/PlayerMenu.svelte";
   import PicturePanel from "./lib/PicturePanel.svelte";
   import SecretRoom from "./lib/SecretRoom.svelte";
+  import SubtitleProgress from "./lib/SubtitleProgress.svelte";
 
   let view = $state<Snapshot>(empty);
   let settings = $state<Settings>({
@@ -238,6 +239,7 @@
 {#if showSettings}
   <SettingsPanel {settings} onClose={(saved) => { if (saved) settings = saved; showSettings = false; }} />
 {/if}
+<SubtitleProgress />
 
 <style>
   :global(body) { color: #fff; font: 14px/1.5 "Noto Sans Thai Variable", "Segoe UI", sans-serif; overflow: hidden; user-select: none;

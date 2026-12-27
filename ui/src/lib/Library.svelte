@@ -6,6 +6,7 @@
   import Cards from "./Cards.svelte";
   import Icon from "./Icon.svelte";
   import CardMenu, { type Target } from "./CardMenu.svelte";
+  import SubtitleDialog from "./SubtitleDialog.svelte";
 
   let { hidden, onPlay, onSettings, onOpenFile }:
     { hidden: boolean; onPlay: (path: string) => void; onSettings: () => void; onOpenFile: () => void } = $props();
@@ -16,6 +17,7 @@
   let scroller: HTMLElement;
   const scrolled: Record<string, number> = {};
   let menu = $state<Target | null>(null);
+  let subtitling = $state<{ path: string; title: string } | null>(null);
   let working = $state<string | null>(null); // what the AI is doing
   let problem = $state<string | null>(null);
   let stop = false;
@@ -157,8 +159,10 @@
   {#if menu}
     <CardMenu target={menu} categories={page.categories} onClose={() => (menu = null)} onChanged={reload}
               onPutAway={() => menu && putAway(menu.key, menu.paths)}
+              onSubtitle={() => menu && (subtitling = { path: menu.paths[0], title: menu.title })}
               onAiName={() => menu && inBatches("AI กำลังตั้งชื่อ", [{ key: menu.key, name: menu.fileTitle }], 1, "ai_name", { replace: true })} />
   {/if}
+  {#if subtitling}<SubtitleDialog {...subtitling} onClose={() => (subtitling = null)} />{/if}
 </div>
 
 <style>

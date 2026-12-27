@@ -3,12 +3,16 @@
 
   export interface Target { key: string; title: string; named: boolean; fileTitle: string; card: Card | null; paths: string[]; offer: boolean; x: number; y: number }
   // `card` is null for an episode inside a series: those can only be renamed
-  let { target, categories, onClose, onChanged, onAiName, onPutAway }:
-    { target: Target; categories: string[]; onClose: () => void; onChanged: () => void; onAiName: () => void; onPutAway: () => void } = $props();
+  let { target, categories, onClose, onChanged, onAiName, onPutAway, onSubtitle }:
+    { target: Target; categories: string[]; onClose: () => void; onChanged: () => void; onAiName: () => void; onPutAway: () => void; onSubtitle: () => void } = $props();
 
   let step = $state<"menu" | "move" | "rename" | "category">("menu");
   let typed = $state("");
   let height = $state(0);
+  // one film only: a series card has no single subtitle
+  const single = $derived(!target.card?.series && target.paths.length === 1 ? target.paths[0] : null);
+  let made = $state(false);
+  $effect(() => { if (single) send("subtitle_exists", { path: single }).then((v) => (made = v as boolean)); });
 
   async function store(change: { name?: string | null; category?: string | null }) {
     const entry = (await send("card_entry", { key: target.key })) as { name?: string; category?: string };
@@ -42,6 +46,8 @@
     {#if step === "menu"}
       <button onclick={() => ask("rename")}>เปลี่ยนชื่อ</button>
       {#if target.card}<button onclick={() => { onAiName(); onClose(); }}>ให้ AI ตั้งชื่อ</button>{/if}
+      {#if single}<button onclick={() => { onSubtitle(); onClose(); }}>ให้ AI ทำซับไทย</button>{/if}
+      {#if single && made}<button onclick={() => { send("subtitle_delete", { path: single }); onClose(); }}>ลบซับ AI</button>{/if}
       {#if target.named}<button onclick={() => store({ name: null })}>ใช้ชื่อเดิมของไฟล์</button>{/if}
       {#if target.card}<button onclick={() => (step = "move")}>ย้ายไปหมวด ›</button>{/if}
       {#if target.offer}<button onclick={() => { onPutAway(); onClose(); }}>ย้ายไปเก็บ</button>{/if}
