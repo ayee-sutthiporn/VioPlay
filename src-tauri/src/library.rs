@@ -1,8 +1,8 @@
 use crate::session::{data_folder, Session};
 use serde::Serialize;
-use std::path::{Path, PathBuf};
+use std::{path::{Path, PathBuf}, sync::Mutex};
 use tauri::State;
-use vioplay_core::{categories::{self, Rule}, library::{self, Card}, store};
+use vioplay_core::{catalog::{Catalog, Entry}, categories::{self, Rule}, library::{self, Card}, store};
 
 #[derive(Serialize)]
 pub struct CardView {
@@ -17,6 +17,38 @@ pub struct Page {
     missing: bool,
     cards: Vec<CardView>,
     error: Option<String>,
+    /// Every category a card can be moved to.
+    categories: Vec<String>,
+}
+
+/// One writer of catalog.json at a time.
+static CATALOG: Mutex<()> = Mutex::new(());
+
+fn catalog_file() -> PathBuf {
+    data_folder().join("catalog.json")
+}
+
+pub(crate) fn load_catalog() -> Catalog {
+    store::load(&catalog_file())
+}
+
+/// Reads catalog.json, changes it and writes it back.
+pub(crate) fn change_catalog(change: impl FnOnce(&mut Catalog)) -> Result<(), String> {
+    let _one = CATALOG.lock().map_err(|e| e.to_string())?;
+    let mut catalog = load_catalog();
+    change(&mut catalog);
+    store::save(&catalog_file(), &catalog).map_err(|e| e.kind().to_string())
+}
+
+/// What the viewer chose for a card: None leaves that part as the files say.
+#[tauri::command]
+pub fn set_card(key: String, name: Option<String>, category: Option<String>) -> Result<(), String> {
+    change_catalog(|c| c.set(&key, Entry { name, category }))
+}
+
+#[tauri::command]
+pub fn card_entry(key: String) -> Entry {
+    load_catalog().get(&key)
 }
 
 fn main_folder(chosen: Option<String>) -> PathBuf {
@@ -46,7 +78,9 @@ pub async fn get_library(session: State<'_, Session>) -> Result<Page, String> {
             Err(error) => (Vec::new(), Some(broken(&error))),
         };
         let files = library::scan(&root);
-        let cards = library::group(&root, files.as_deref().unwrap_or(&[]), &rules)
+        let catalog = load_catalog();
+        let mut names: Vec<String> = rules.iter().map(|r| r.name.clone()).chain(catalog.categories().map(str::to_string)).collect();
+        let cards: Vec<CardView> = library::group(&root, files.as_deref().unwrap_or(&[]), &rules, &catalog)
             .into_iter()
             .map(|card| {
                 let progress = card
@@ -62,7 +96,11 @@ pub async fn get_library(session: State<'_, Session>) -> Result<Page, String> {
                 CardView { card, progress }
             })
             .collect();
-        Page { folder: root.to_string_lossy().into_owned(), missing: files.is_none(), cards, error }
+        names.extend(cards.iter().filter_map(|c| c.card.category.clone()));
+        names.extend(["Movie", "Anime", "Series"].map(str::to_string));
+        names.sort_by_key(|n| n.to_lowercase());
+        names.dedup_by_key(|n| n.to_lowercase());
+        Page { folder: root.to_string_lossy().into_owned(), missing: files.is_none(), cards, error, categories: names }
     })
     .await
     .map_err(|e| e.to_string())

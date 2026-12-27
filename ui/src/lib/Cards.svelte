@@ -1,7 +1,9 @@
 <script lang="ts">
   import { clock } from "./api";
+  import Icon from "./Icon.svelte";
+  import Thumb from "./Thumb.svelte";
 
-  export interface Tile { key: string; title: string; note: string; progress: number; pick: () => void }
+  export interface Tile { key: string; video: string; title: string; note: string; progress: number; pick: () => void; menu: (x: number, y: number) => void }
   let { tiles, lengths, slide }: { tiles: Tile[]; lengths: Record<string, number | null>; slide: boolean } = $props();
   let row: HTMLElement;
   const move = (direction: number) => row.scrollBy({ left: direction * Math.max(row.clientWidth - 120, 120), behavior: "smooth" });
@@ -10,9 +12,11 @@
 <div class="block">
   <div class={["cards", { slide }]} bind:this={row}>
     {#each tiles as tile (tile.key)}
-      <button class="card" title={tile.title} onclick={tile.pick}>
+      <button class="card" title={tile.title} onclick={tile.pick}
+              oncontextmenu={(e) => { e.preventDefault(); tile.menu(e.clientX, e.clientY); }}>
         <span class="picture">
-          <span class="play">▶</span>
+          <span class="play"><Icon name="play" size={34} /></span>
+          <Thumb path={tile.video} />
           <span class="note">{tile.note || (lengths[tile.key] ? clock(lengths[tile.key]!) : "")}</span>
           {#if tile.progress > 0}<span class="progress" style:width="{tile.progress * 100}%"></span>{/if}
         </span>
@@ -21,8 +25,8 @@
     {/each}
   </div>
   {#if slide}
-    <button class="arrow left" title="เลื่อนซ้าย" onclick={() => move(-1)}>‹</button>
-    <button class="arrow right" title="เลื่อนขวา" onclick={() => move(1)}>›</button>
+    <button class="arrow left" title="เลื่อนซ้าย" onclick={() => move(-1)}><Icon name="left" /></button>
+    <button class="arrow right" title="เลื่อนขวา" onclick={() => move(1)}><Icon name="right" /></button>
   {/if}
 </div>
 
@@ -36,13 +40,14 @@
   .picture { position: relative; display: block; height: 124px; border-radius: 20px; overflow: hidden;
              background: linear-gradient(135deg, #2b2752, #1a1a2b); }
   .card:hover .picture { outline: 2px solid #7c5cff; outline-offset: -2px; }
-  .play { position: absolute; inset: 0; display: grid; place-items: center; font-size: 30px; opacity: 0.6; }
-  .note { position: absolute; right: 10px; bottom: 10px; padding: 2px 8px; border-radius: 10px; background: #000c; font-size: 12px; }
+  .play { position: absolute; inset: 0; display: grid; place-items: center; opacity: 0.55; }
+  .card:hover .picture :global(.thumb) { opacity: 0.85; }
+  .note { position: absolute; right: 10px; bottom: 10px; padding: 2px 8px; border-radius: 10px; background: #000c; font-size: 12px; font-weight: 500; }
   .note:empty { display: none; }
   .progress { position: absolute; left: 0; bottom: 0; height: 4px; background: #7c5cff; }
-  .title { display: block; margin-top: 6px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .title { display: block; margin-top: 8px; font-size: 13px; font-weight: 500; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .arrow { position: absolute; top: 45%; width: 36px; height: 36px; border: 1px solid #fff4; border-radius: 18px; color: #fff;
-           background: #101018d0; font-size: 22px; cursor: pointer; opacity: 0; }
+           background: #101018d0; display: grid; place-items: center; padding: 0; cursor: pointer; opacity: 0; }
   .block:hover .arrow { opacity: 1; }
   .left { left: 4px; }
   .right { right: 4px; }

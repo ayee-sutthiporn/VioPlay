@@ -8,12 +8,22 @@
   import Playlist from "./lib/Playlist.svelte";
   import SettingsPanel from "./lib/SettingsPanel.svelte";
   import Library from "./lib/Library.svelte";
+  import Icon from "./lib/Icon.svelte";
+  import PlayerMenu from "./lib/PlayerMenu.svelte";
+  import PicturePanel from "./lib/PicturePanel.svelte";
 
   let view = $state<Snapshot>(empty);
   let settings = $state<Settings>({
     seek_step_seconds: 5, audio_languages: ["tha", "eng"], subtitle_languages: ["tha"], auto_resume: true, auto_next: true,
+    max_volume: 100, hardware_decoding: "auto", subtitle_font: "Leelawadee UI", subtitle_size: 100, subtitle_color: "#FFFFFF",
+    subtitle_outline_color: "#000000", subtitle_outline: 2, subtitle_margin: 40, audio_device: null, passthrough: false,
+    ai_enabled: false, ai_endpoint: "http://localhost:11434", ai_model: null,
   });
   let showSettings = $state(false);
+  let showPicture = $state(false);
+  let menu = $state<{ x: number; y: number } | null>(null);
+  let shifted = $state<string | null>(null);
+  let shiftedTimer: number | undefined;
   let screen = $state<"starting" | "library" | "player">("starting");
   let library: ReturnType<typeof Library>;
   let awake = $state(true);
@@ -22,7 +32,7 @@
   let pressed: { x: number; y: number } | null = null;
   let sideways = 0;
 
-  const visible = $derived(awake || showSettings || view.state !== "playing");
+  const visible = $derived(awake || showSettings || menu !== null || view.state !== "playing");
   const message = $derived(startupError ?? view.error ?? (view.state === "failed" ? "เปิดวิดีโอนี้ไม่ได้" : null));
 
   function wake() {
@@ -39,6 +49,8 @@
 
   async function toLibrary() {
     showSettings = false;
+    showPicture = false;
+    menu = null;
     if (view.fullscreen) await send("toggle_fullscreen");
     await send("close_player");
     screen = "library";
@@ -65,6 +77,11 @@
       if (e.code === "Escape") showSettings = false;
       return;
     }
+    if (e.code === "Escape" && (menu || showPicture)) { // close what is open first
+      if (menu) menu = null;
+      else showPicture = false;
+      return;
+    }
     if (screen !== "player") {
       if (e.code === "Escape" || e.code === "Backspace") library.back();
       else if (e.ctrlKey && e.code === "KeyO") pickFile();
@@ -82,13 +99,19 @@
     else if (command === "escape") {
       if (view.fullscreen) send("toggle_fullscreen");
       else toLibrary();
+    } else if (command === "delay_subtitle" || command === "delay_audio") {
+      send(command, args);
+      const ms = (command === "delay_subtitle" ? view.subtitle_delay_ms : view.audio_delay_ms) + (args.ms as number);
+      shifted = `${command === "delay_subtitle" ? "ซับ" : "เสียง"} ${ms > 0 ? "+" : ""}${ms} ms`;
+      clearTimeout(shiftedTimer);
+      shiftedTimer = setTimeout(() => (shifted = null), 1500);
     } else send(command, args);
   }
 
   function wheel(e: WheelEvent) {
     if (screen !== "player") return; // the page scrolls itself
     wake();
-    if ((e.target as HTMLElement).closest("aside, .panel")) return; // those scroll themselves
+    if ((e.target as HTMLElement).closest("aside, .panel, .menu")) return; // those scroll themselves
     if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
       sideways += e.deltaX;
       for (; sideways >= 100; sideways -= 100) send("seek_by", { ms: settings.seek_step_seconds * 1000 });
@@ -111,9 +134,12 @@
     wake();
     const stop = [
       listen<Snapshot>("snapshot", (e) => (view = e.payload)),
+      listen<string>("open-file", (e) => play(e.payload)),
       listen<{ paths: string[] }>("tauri://drag-drop", (e) => {
         const video = e.payload.paths.find((p) => /\.(mp4|mkv|avi|mov)$/i.test(p));
+        const subtitle = e.payload.paths.find((p) => /\.(srt|ass)$/i.test(p));
         if (video) play(video);
+        else if (subtitle && screen === "player") send("add_subtitle", { path: subtitle });
       }),
     ];
     send("get_settings").then((s) => (settings = s as Settings));
@@ -127,11 +153,14 @@
   });
 </script>
 
-<svelte:window onkeydown={keydown} onwheel={wheel} onpointermove={wake} onpointerup={() => (pressed = null)} />
+<!-- "fill" follows the shape of the window -->
+<svelte:window onkeydown={keydown} onwheel={wheel} onpointermove={wake} onpointerup={() => (pressed = null)}
+               oncontextmenu={(e) => e.preventDefault()}
+               onresize={() => { if (view.aspect === "fill") send("set_aspect", { aspect: "fill" }); }} />
 
 {#if screen === "player"}
   <div class={["picture", { idle: !visible }]} role="presentation" onpointerdown={down} onpointermove={move}
-       ondblclick={() => send("toggle_fullscreen")}></div>
+       ondblclick={() => send("toggle_fullscreen")} oncontextmenu={(e) => (menu = { x: e.clientX, y: e.clientY })}></div>
 
   {#if message}<div class="notice">{message}</div>
   {:else if view.state === "idle"}<div class="notice">ลากไฟล์วิดีโอมาวาง หรือกด Ctrl + O</div>{/if}
@@ -139,16 +168,26 @@
   {#if view.next_in_seconds !== null}
     <div class="next">
       กำลังเล่นตอนถัดไปใน {view.next_in_seconds} วินาที
+      <button onclick={() => send("step", { offset: 1 })}>เล่นเลย</button>
       <button onclick={() => send("cancel_next")}>ยกเลิก</button>
     </div>
   {/if}
 
   {#if visible}
     {#if view.playlist_open}<Playlist {view} />{/if}
-    <ControlBar {view} onPlaylist={togglePlaylist} onOpen={pickFile} onSettings={() => (showSettings = !showSettings)} />
+    <ControlBar {view} onPlaylist={togglePlaylist} onOpen={pickFile} onSettings={() => (showSettings = !showSettings)}
+                onPicture={() => (showPicture = !showPicture)} />
   {/if}
 
-  {#if visible}<button class="home" title="กลับหน้าหลัก" onclick={toLibrary}>‹ หน้าหลัก</button>{/if}
+  {#if shifted}<div class="notice">{shifted}</div>{/if}
+  {#if showPicture}<PicturePanel {view} onClose={() => (showPicture = false)} />{/if}
+
+  {#if visible}<button class="home" title="กลับหน้าหลัก" onclick={toLibrary}><Icon name="left" size={18} />หน้าหลัก</button>{/if}
+{/if}
+
+{#if menu && screen === "player"}
+  <PlayerMenu {view} x={menu.x} y={menu.y} onClose={() => (menu = null)} onPicture={() => (showPicture = true)}
+              onPlaylist={togglePlaylist} onOpen={pickFile} onSettings={() => (showSettings = true)} onHome={toLibrary} />
 {/if}
 
 <Library bind:this={library} hidden={screen !== "library"} onPlay={play} onSettings={() => (showSettings = true)}
@@ -160,11 +199,14 @@
 {/if}
 
 <style>
-  :global(body) { color: #fff; font: 14px "Segoe UI", sans-serif; overflow: hidden; user-select: none; }
+  :global(body) { color: #fff; font: 14px/1.5 "Noto Sans Thai Variable", "Segoe UI", sans-serif; overflow: hidden; user-select: none;
+                 -webkit-font-smoothing: antialiased; }
+  /* form controls do not take the page font by themselves */
+  :global(button), :global(input), :global(select) { font-family: inherit; font-size: inherit; }
   /* almost invisible rather than transparent: a fully transparent pixel lets the click fall through the window */
   .picture { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.004); }
   .picture.idle { cursor: none; }
-  .home { position: fixed; top: 16px; left: 16px; border: 0; border-radius: 16px; padding: 7px 16px; color: #fff;
+  .home { position: fixed; top: 16px; left: 16px; display: inline-flex; align-items: center; gap: 6px; height: 34px; border: 0; border-radius: 17px; padding: 0 16px 0 12px; color: #fff;
           background: rgba(20, 18, 40, 0.78); cursor: pointer; }
   .notice { position: fixed; top: 45%; left: 50%; transform: translateX(-50%); padding: 10px 18px; border-radius: 16px;
             background: rgba(20, 18, 40, 0.85); pointer-events: none; white-space: nowrap; }

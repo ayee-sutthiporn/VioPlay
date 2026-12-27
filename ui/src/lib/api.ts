@@ -8,10 +8,15 @@ export interface Snapshot {
   audio: Track[]; audio_id: number | null; subtitles: Track[]; subtitle_id: number;
   playlist: Item[]; next_in_seconds: number | null;
   playlist_open: boolean; playlist_width: number; fullscreen: boolean; error: string | null;
+  max_volume: number; aspect: string; adjust: number[]; picture_mode: string; audio_mode: string;
+  hdr_to_sdr: boolean; hdr: boolean; subtitle_delay_ms: number; audio_delay_ms: number; chapters: number[];
 }
 export interface Settings {
   seek_step_seconds: number; audio_languages: string[]; subtitle_languages: string[];
-  auto_resume: boolean; auto_next: boolean;
+  auto_resume: boolean; auto_next: boolean; max_volume: number; hardware_decoding: string;
+  subtitle_font: string; subtitle_size: number; subtitle_color: string; subtitle_outline_color: string;
+  subtitle_outline: number; subtitle_margin: number; audio_device: string | null; passthrough: boolean;
+  ai_enabled: boolean; ai_endpoint: string; ai_model: string | null;
 }
 
 export const send = (command: string, args: Record<string, unknown> = {}) => invoke(command, args);
@@ -20,7 +25,14 @@ export const empty: Snapshot = {
   state: "idle", time_ms: 0, length_ms: 0, title: "", volume: 100, muted: false, rate: 1,
   audio: [], audio_id: null, subtitles: [], subtitle_id: -1, playlist: [], next_in_seconds: null,
   playlist_open: false, playlist_width: 340, fullscreen: false, error: null,
+  max_volume: 100, aspect: "auto", adjust: [1, 1, 1, 1], picture_mode: "standard", audio_mode: "normal",
+  hdr_to_sdr: false, hdr: false, subtitle_delay_ms: 0, audio_delay_ms: 0, chapters: [],
 };
+
+export const rates = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2];
+export const aspects: [string, string][] = [["auto", "อัตโนมัติ"], ["16:9", "16:9"], ["4:3", "4:3"], ["21:9", "21:9"], ["fill", "ขยายเต็มจอ"]];
+export const pictureModes: [string, string][] = [["standard", "มาตรฐาน"], ["cinema", "โรงหนัง"], ["vivid", "สีสด"], ["night", "กลางคืน"], ["bright", "ห้องสว่าง"], ["hdr", "ชดเชย HDR"]];
+export const audioModes: [string, string][] = [["normal", "ปกติ"], ["speech", "เน้นเสียงพูด"], ["bass", "เน้นเบส"], ["loud", "ดังพิเศษ"], ["night", "กลางคืน"]];
 
 export function clock(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000));
@@ -32,6 +44,7 @@ export function clock(ms: number): string {
 export interface Video { path: string; title: string }
 export interface Card {
   key: string; title: string; category: string | null; hidden: boolean; series: boolean; videos: Video[]; progress: number[];
+  file_title: string; named: boolean;
 }
-export interface Page { folder: string; missing: boolean; cards: Card[]; error: string | null }
-export const emptyPage: Page = { folder: "", missing: false, cards: [], error: null };
+export interface Page { folder: string; missing: boolean; cards: Card[]; error: string | null; categories: string[] }
+export const emptyPage: Page = { folder: "", missing: false, cards: [], error: null, categories: [] };

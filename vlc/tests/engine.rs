@@ -1,5 +1,5 @@
 use std::{path::{Path, PathBuf}, process::Command, thread::sleep, time::{Duration, Instant}};
-use vioplay_core::player::{Engine, State};
+use vioplay_core::{player::{Engine, State}, settings::Settings};
 use vioplay_vlc::VlcEngine;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -91,5 +91,39 @@ fn a_file_that_is_not_a_video_fails() {
     let mut engine = VlcEngine::new(&libvlc(), hidden_window(), &["--aout=dummy"]).unwrap();
     engine.open(&broken, 0, &[]);
     wait(|| engine.status().state == State::Failed);
+    engine.stop();
+}
+
+#[test]
+fn takes_the_viewer_options_and_reports_chapters() {
+    let dir = tempfile::tempdir().unwrap();
+    let video = make_video(dir.path());
+    let chapters = dir.path().join("chapters.txt");
+    let chapter = |from: i32| format!("[CHAPTER]\nTIMEBASE=1/1000\nSTART={from}\nEND={}\n", from + 5_000);
+    std::fs::write(&chapters, format!(";FFMETADATA1\n{}{}{}", chapter(0), chapter(5_000), chapter(10_000))).unwrap();
+    let marked = dir.path().join("marked.mkv");
+    let status = Command::new("ffmpeg")
+        .args(["-y", "-v", "error", "-i"]).arg(&video).arg("-i").arg(&chapters)
+        .args(["-map", "0", "-map_chapters", "1", "-c", "copy"]).arg(&marked)
+        .status().expect("ffmpeg");
+    assert!(status.success());
+
+    let mut options = Settings::default().engine_options(true);
+    options.subtitle_color = "#FFFF00".into();
+    let mut engine = VlcEngine::with_options(&libvlc(), hidden_window(), &options).unwrap();
+    engine.set_aspect("fill");
+    engine.set_equalizer(Some((10.0, [1.0; 10])));
+    engine.set_volume(0, true);
+    engine.open(&marked, 0, &[]);
+    wait(|| engine.status().state == State::Playing && engine.status().time_ms > 500);
+    wait(|| !engine.chapters().is_empty());
+    assert_eq!(engine.chapters(), [0, 5_000, 10_000]);
+    engine.set_delays(500, -500);
+    engine.set_aspect("4:3");
+    engine.set_adjust([0.8, 1.0, 1.0, 1.0]); // switched on under a running picture
+    let before = engine.status().time_ms;
+    wait(|| engine.status().state == State::Playing && engine.status().time_ms > before + 500);
+    engine.set_equalizer(None);
+    assert!(engine.audio_devices().iter().all(|d| !d.id.is_empty()));
     engine.stop();
 }

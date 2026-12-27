@@ -11,3 +11,10 @@ test("arrows use the seek step, with Ctrl a minute", () => {
   expect(action("ArrowLeft", true, 10)).toEqual(["seek_by", { ms: -60000 }]);
   expect(action("KeyM", true, 5)).toBeNull();
 });
+
+test("G H shift the subtitles and J K the sound, 100 ms a press", () => {
+  expect(action("KeyG", false, 5)).toEqual(["delay_subtitle", { ms: -100 }]);
+  expect(action("KeyH", false, 5)).toEqual(["delay_subtitle", { ms: 100 }]);
+  expect(action("KeyJ", false, 5)).toEqual(["delay_audio", { ms: -100 }]);
+  expect(action("KeyK", false, 5)).toEqual(["delay_audio", { ms: 100 }]);
+});

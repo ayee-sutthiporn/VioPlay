@@ -16,10 +16,11 @@ use vioplay_core::{
     lengths::Lengths,
     player::{Player, Snapshot},
     playlist,
-    settings::Settings,
+    settings::{Prefs, Settings},
     store,
 };
-use vioplay_vlc::VlcEngine;
+use vioplay_core::settings::EngineOptions;
+use vioplay_vlc::{AudioDevice, VlcEngine};
 
 type Action = Box<dyn FnOnce(&mut Player<VlcEngine>, u64) + Send>;
 
@@ -47,7 +48,7 @@ pub struct Session {
     lengths: std::sync::Arc<Mutex<Lengths>>,
 }
 
-fn libvlc_folder() -> PathBuf {
+pub(crate) fn libvlc_folder() -> PathBuf {
     if let Some(folder) = std::env::var_os("VIOPLAY_LIBVLC") {
         return folder.into();
     }
@@ -77,21 +78,19 @@ impl Session {
         let (ready, started) = mpsc::channel();
         let (folder, listed) = (libvlc.clone(), files.clone());
         std::thread::spawn(move || {
-            let engine = match VlcEngine::new(&folder, video, &[]) {
-                Ok(engine) => engine,
-                Err(_) => return ready.send(false).unwrap_or_default(),
-            };
-            let _ = ready.send(true);
             let data = data_folder();
             if let Some(appdata) = data.parent() {
                 import::from_old(&appdata.join("MyPlayer"), &data);
             }
-            let mut player = Player::new(
-                engine,
-                store::load(&data.join("settings.json")),
-                store::load(&data.join("player.json")),
-                store::load(&data.join("history.json")),
-            );
+            let mut settings: Settings = store::load(&data.join("settings.json"));
+            settings.clamp();
+            let prefs: Prefs = store::load(&data.join("player.json"));
+            let engine = match VlcEngine::with_options(&folder, video, &settings.engine_options(prefs.hdr_to_sdr)) {
+                Ok(engine) => engine,
+                Err(_) => return ready.send(false).unwrap_or_default(),
+            };
+            let _ = ready.send(true);
+            let mut player = Player::new(engine, settings, prefs, store::load(&data.join("history.json")));
             let clock = Instant::now();
             loop {
                 let message = rx.recv_timeout(Duration::from_millis(200));
@@ -271,13 +270,83 @@ pub async fn get_settings(session: State<'_, Session>) -> Result<Settings, Strin
 }
 
 #[tauri::command]
-pub fn set_settings(session: State<Session>, mut settings: Settings) {
-    settings.seek_step_seconds = settings.seek_step_seconds.clamp(1, 120);
-    session.send(move |player, _| {
+pub fn set_settings(window: WebviewWindow, session: State<Session>, mut settings: Settings) {
+    settings.clamp();
+    let (folder, video) = (session.libvlc.clone(), video_window(&window));
+    session.send(move |player, now| {
         settings.main_folder = player.settings.main_folder.clone();
+        let before = player.settings.engine_options(player.prefs.hdr_to_sdr);
         player.settings = settings;
+        let after = player.settings.engine_options(player.prefs.hdr_to_sdr);
+        if after != before {
+            renew(player, &folder, video, &after, now);
+        }
+        player.set_volume_limit();
         let _ = store::save(&data_folder().join("settings.json"), &player.settings);
     });
+}
+
+fn video_window(window: &WebviewWindow) -> isize {
+    window.state::<crate::windows::Video>().0
+}
+
+fn renew(player: &mut Player<VlcEngine>, folder: &Path, video: isize, options: &EngineOptions, now: u64) {
+    if let Ok(engine) = VlcEngine::with_options(folder, video, options) {
+        player.replace_engine(engine, now);
+    }
+}
+
+#[tauri::command]
+pub fn set_hdr_to_sdr(window: WebviewWindow, session: State<Session>, on: bool) {
+    let (folder, video) = (session.libvlc.clone(), video_window(&window));
+    session.send(move |player, now| {
+        player.prefs.hdr_to_sdr = on;
+        let options = player.settings.engine_options(on);
+        renew(player, &folder, video, &options, now);
+    });
+}
+
+#[tauri::command]
+pub fn delay_subtitle(session: State<Session>, ms: i64) {
+    session.send(move |player, _| player.delay_subtitle(ms));
+}
+
+#[tauri::command]
+pub fn delay_audio(session: State<Session>, ms: i64) {
+    session.send(move |player, _| player.delay_audio(ms));
+}
+
+#[tauri::command]
+pub fn set_aspect(session: State<Session>, aspect: String) {
+    session.send(move |player, _| player.set_aspect(&aspect));
+}
+
+#[tauri::command]
+pub fn set_picture_mode(session: State<Session>, mode: String) {
+    session.send(move |player, _| player.set_picture_mode(&mode));
+}
+
+#[tauri::command]
+pub fn set_adjust(session: State<Session>, adjust: [f32; 4]) {
+    session.send(move |player, _| player.set_adjust(adjust));
+}
+
+#[tauri::command]
+pub fn set_audio_mode(session: State<Session>, mode: String) {
+    session.send(move |player, _| player.set_audio_mode(&mode));
+}
+
+#[tauri::command]
+pub fn add_subtitle(session: State<Session>, path: String) {
+    let path = PathBuf::from(path);
+    if playlist::is_subtitle(&path) && path.is_file() {
+        session.send(move |player, _| player.add_subtitle(&path));
+    }
+}
+
+#[tauri::command]
+pub async fn audio_devices(session: State<'_, Session>) -> Result<Vec<AudioDevice>, String> {
+    Ok(session.ask(|player| player.engine.audio_devices()).unwrap_or_default())
 }
 
 #[tauri::command]

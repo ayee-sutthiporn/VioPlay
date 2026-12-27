@@ -1,6 +1,12 @@
+mod capture;
+pub mod ffmpeg;
+
+pub use capture::Capture;
+
 use libloading::Library;
 use std::{ffi::{c_char, c_float, c_int, c_uint, c_void, CStr, CString}, path::{Path, PathBuf}, thread::sleep, time::Duration};
-use vioplay_core::{language::Track, player::{Engine, State, Status}};
+use vioplay_core::{language::Track, player::{Engine, State, Status}, settings::EngineOptions};
+use windows_sys::Win32::{Foundation::RECT, UI::WindowsAndMessaging::GetClientRect};
 
 type P = *mut c_void;
 
@@ -12,6 +18,15 @@ struct MediaTrack {
     codec: u32, fourcc: u32, id: c_int, kind: c_int, profile: c_int, level: c_int,
     details: P, bitrate: c_uint, language: *const c_char, description: *const c_char,
 }
+
+#[repr(C)]
+struct Chapter { time: i64, duration: i64, name: *const c_char }
+
+#[repr(C)]
+struct Device { next: *const Device, id: *const c_char, description: *const c_char }
+
+#[derive(serde::Serialize)]
+pub struct AudioDevice { pub id: String, pub name: String }
 
 macro_rules! api {
     ($($name:ident: fn($($t:ty),*) $(-> $r:ty)?;)*) => {
@@ -57,6 +72,21 @@ api! {
     libvlc_video_set_spu: fn(P, c_int) -> c_int;
     libvlc_video_set_subtitle_file: fn(P, *const c_char) -> c_int;
     libvlc_track_description_list_release: fn(*mut Description);
+    libvlc_video_set_spu_delay: fn(P, i64) -> c_int;
+    libvlc_audio_set_delay: fn(P, i64) -> c_int;
+    libvlc_video_set_aspect_ratio: fn(P, *const c_char);
+    libvlc_video_set_adjust_int: fn(P, c_uint, c_int);
+    libvlc_video_set_adjust_float: fn(P, c_uint, c_float);
+    libvlc_audio_equalizer_new: fn() -> P;
+    libvlc_audio_equalizer_release: fn(P);
+    libvlc_audio_equalizer_set_preamp: fn(P, c_float) -> c_int;
+    libvlc_audio_equalizer_set_amp_at_index: fn(P, c_float, c_uint) -> c_int;
+    libvlc_media_player_set_equalizer: fn(P, P) -> c_int;
+    libvlc_media_player_get_full_chapter_descriptions: fn(P, c_int, *mut *mut *mut Chapter) -> c_int;
+    libvlc_chapter_descriptions_release: fn(*mut *mut Chapter, c_uint);
+    libvlc_audio_output_device_enum: fn(P) -> *mut Device;
+    libvlc_audio_output_device_list_release: fn(*mut Device);
+    libvlc_audio_output_device_set: fn(P, *const c_char, *const c_char);
 }
 
 pub struct VlcEngine {
@@ -68,6 +98,16 @@ pub struct VlcEngine {
     rate: f32,
     just_opened: bool,
     played: bool,
+    hwnd: isize,
+    delays: (i64, i64),
+    aspect: String,
+    adjust: [f32; 4],
+    /// The picture filter is only switched on once something differs from the default: it costs processing.
+    adjusting: bool,
+    equalizer: Option<(f32, [f32; 10])>,
+    /// Added as a media option to every file.
+    decoding: &'static str,
+    device: Option<CString>,
     _libraries: [Library; 2],
 }
 
@@ -100,8 +140,86 @@ impl VlcEngine {
             if hwnd != 0 {
                 (api.libvlc_media_player_set_hwnd)(player, hwnd as P);
             }
-            Ok(VlcEngine { api, instance, player, subtitles: Vec::new(), volume: (100, false), rate: 1.0, just_opened: false, played: false, _libraries: [library, core] })
+            Ok(VlcEngine {
+                api, instance, player, subtitles: Vec::new(), volume: (100, false), rate: 1.0, just_opened: false, played: false,
+                hwnd, delays: (0, 0), aspect: "auto".into(), adjust: [1.0; 4], adjusting: false, equalizer: None, decoding: "any",
+                device: None, _libraries: [library, core],
+            })
         }
+    }
+
+    /// The engine for playing, built from the viewer's settings.
+    pub fn with_options(folder: &Path, hwnd: isize, options: &EngineOptions) -> Result<Self, String> {
+        let colour = |c: &str| u32::from_str_radix(c.trim_start_matches('#'), 16).unwrap_or(0);
+        let mut args = vec![
+            format!("--freetype-font={}", options.subtitle_font),
+            format!("--sub-text-scale={}", options.subtitle_size),
+            format!("--freetype-color={}", colour(&options.subtitle_color)),
+            format!("--freetype-outline-color={}", colour(&options.subtitle_outline_color)),
+            format!("--freetype-outline-thickness={}", options.subtitle_outline),
+            format!("--sub-margin={}", options.subtitle_margin),
+        ];
+        if options.passthrough {
+            args.push("--spdif".into());
+        }
+        if options.hdr_to_sdr {
+            args.push("--d3d11-hdr-mode=never".into());
+        }
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let mut engine = Self::new(folder, hwnd, &args)?;
+        engine.decoding = match options.hardware_decoding.as_str() {
+            "on" => "d3d11va",
+            "off" => "none",
+            _ => "any",
+        };
+        engine.device = options.audio_device.as_ref().and_then(|d| CString::new(d.as_str()).ok());
+        Ok(engine)
+    }
+
+    pub fn audio_devices(&self) -> Vec<AudioDevice> {
+        unsafe {
+            let head = (self.api.libvlc_audio_output_device_enum)(self.player);
+            let mut found = Vec::new();
+            let mut node = head as *const Device;
+            while !node.is_null() {
+                if let (Some(id), Some(name)) = (text((*node).id), text((*node).description)) {
+                    if !id.is_empty() {
+                        found.push(AudioDevice { id, name });
+                    }
+                }
+                node = (*node).next;
+            }
+            if !head.is_null() {
+                (self.api.libvlc_audio_output_device_list_release)(head);
+            }
+            found
+        }
+    }
+
+    unsafe fn apply_aspect(&self) {
+        let ratio = match self.aspect.as_str() {
+            "auto" => None,
+            "fill" => {
+                let mut area = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+                (GetClientRect(self.hwnd as _, &mut area) != 0 && area.bottom > 0).then(|| format!("{}:{}", area.right, area.bottom))
+            }
+            ratio => Some(ratio.to_string()),
+        };
+        let ratio = ratio.and_then(|r| CString::new(r).ok());
+        (self.api.libvlc_video_set_aspect_ratio)(self.player, ratio.as_ref().map_or(std::ptr::null(), |r| r.as_ptr()));
+    }
+
+    // libvlc_video_adjust_option_t: 0 enable, 1 contrast, 2 brightness, 3 hue, 4 saturation, 5 gamma
+    unsafe fn adjust_values(&self) {
+        let [brightness, contrast, saturation, gamma] = self.adjust;
+        for (option, value) in [(2, brightness), (1, contrast), (4, saturation), (5, gamma)] {
+            (self.api.libvlc_video_set_adjust_float)(self.player, option, value);
+        }
+    }
+
+    unsafe fn apply_delays(&self) {
+        (self.api.libvlc_video_set_spu_delay)(self.player, self.delays.0 * 1000);
+        (self.api.libvlc_audio_set_delay)(self.player, self.delays.1 * 1000);
     }
 
     pub fn duration_ms(&self, path: &Path) -> Option<i64> {
@@ -178,6 +296,14 @@ impl Engine for VlcEngine {
                 let option = CString::new(format!(":start-time={:.3}", start_ms as f64 / 1000.0)).unwrap();
                 (self.api.libvlc_media_add_option)(media, option.as_ptr());
             }
+            let decoding = CString::new(format!(":avcodec-hw={}", self.decoding)).unwrap();
+            (self.api.libvlc_media_add_option)(media, decoding.as_ptr());
+            // switched on before the film starts, the picture filter needs no pause
+            self.adjusting = self.adjust != [1.0; 4];
+            (self.api.libvlc_video_set_adjust_int)(self.player, 0, self.adjusting as c_int);
+            if self.adjusting {
+                self.adjust_values();
+            }
             (self.api.libvlc_media_player_set_media)(self.player, media);
             (self.api.libvlc_media_release)(media);
             (self.api.libvlc_media_player_play)(self.player);
@@ -252,6 +378,16 @@ impl Engine for VlcEngine {
             let ((percent, muted), rate) = (self.volume, self.rate);
             self.set_volume(percent, muted);
             self.set_rate(rate);
+            unsafe {
+                self.apply_delays();
+                self.apply_aspect();
+                if self.adjusting {
+                    self.adjust_values();
+                }
+                if let Some(device) = &self.device {
+                    (self.api.libvlc_audio_output_device_set)(self.player, std::ptr::null(), device.as_ptr());
+                }
+            }
         }
         self.played |= state == State::Playing;
         let (time_ms, length_ms) = unsafe {
@@ -263,6 +399,83 @@ impl Engine for VlcEngine {
         // libVLC calls a file it could not read "ended", not "error"
         let state = if state == State::Ended && !self.played && length_ms == 0 { State::Failed } else { state };
         Status { state, time_ms, length_ms }
+    }
+
+    fn set_delays(&mut self, subtitle_ms: i64, audio_ms: i64) {
+        self.delays = (subtitle_ms, audio_ms);
+        unsafe { self.apply_delays() }
+    }
+
+    fn set_aspect(&mut self, aspect: &str) {
+        self.aspect = aspect.into();
+        unsafe { self.apply_aspect() }
+    }
+
+    fn set_adjust(&mut self, adjust: [f32; 4]) {
+        self.adjust = adjust;
+        unsafe {
+            let state = (self.api.libvlc_media_player_get_state)(self.player);
+            if !self.adjusting {
+                if adjust == [1.0; 4] || !(3..=4).contains(&state) {
+                    return; // `open` switches it on for the next file
+                }
+                // libVLC ignores switching the filter on under a running picture, unless it is paused for a moment
+                if state == 3 {
+                    (self.api.libvlc_media_player_set_pause)(self.player, 1);
+                    sleep(Duration::from_millis(80));
+                }
+                (self.api.libvlc_video_set_adjust_int)(self.player, 0, 1);
+                self.adjusting = true;
+                self.adjust_values();
+                if state == 3 {
+                    (self.api.libvlc_media_player_set_pause)(self.player, 0);
+                }
+            } else {
+                self.adjust_values();
+            }
+            if state == 4 {
+                // a paused picture is only drawn again after a seek
+                let at = (self.api.libvlc_media_player_get_time)(self.player);
+                (self.api.libvlc_media_player_set_time)(self.player, at);
+            }
+        }
+    }
+
+    fn set_equalizer(&mut self, preset: Option<(f32, [f32; 10])>) {
+        if self.equalizer == preset {
+            return;
+        }
+        self.equalizer = preset;
+        unsafe {
+            let Some((preamp, bands)) = preset else {
+                (self.api.libvlc_media_player_set_equalizer)(self.player, std::ptr::null_mut());
+                return;
+            };
+            let equalizer = (self.api.libvlc_audio_equalizer_new)();
+            (self.api.libvlc_audio_equalizer_set_preamp)(equalizer, preamp);
+            for (band, value) in bands.iter().enumerate() {
+                (self.api.libvlc_audio_equalizer_set_amp_at_index)(equalizer, *value, band as c_uint);
+            }
+            (self.api.libvlc_media_player_set_equalizer)(self.player, equalizer);
+            (self.api.libvlc_audio_equalizer_release)(equalizer); // the player keeps a copy
+        }
+    }
+
+    fn chapters(&mut self) -> Vec<i64> {
+        unsafe {
+            let mut list: *mut *mut Chapter = std::ptr::null_mut();
+            let count = (self.api.libvlc_media_player_get_full_chapter_descriptions)(self.player, -1, &mut list);
+            if count <= 0 || list.is_null() {
+                return Vec::new();
+            }
+            let found = (0..count as usize).map(|i| (**list.add(i)).time).collect();
+            (self.api.libvlc_chapter_descriptions_release)(list, count as c_uint);
+            found
+        }
+    }
+
+    fn add_subtitle(&mut self, file: &Path) {
+        unsafe { (self.api.libvlc_video_set_subtitle_file)(self.player, c_path(file).as_ptr()) };
     }
 }
 

@@ -9,6 +9,21 @@ pub struct Settings {
     pub auto_resume: bool,
     pub auto_next: bool,
     pub main_folder: Option<String>,
+    /// Above 100 boosts the sound.
+    pub max_volume: u8,
+    /// "auto", "on" or "off"
+    pub hardware_decoding: String,
+    pub subtitle_font: String,
+    pub subtitle_size: u32,
+    pub subtitle_color: String,
+    pub subtitle_outline_color: String,
+    pub subtitle_outline: u32,
+    pub subtitle_margin: u32,
+    pub audio_device: Option<String>,
+    pub passthrough: bool,
+    pub ai_enabled: bool,
+    pub ai_endpoint: String,
+    pub ai_model: Option<String>,
 }
 
 impl Default for Settings {
@@ -20,6 +35,69 @@ impl Default for Settings {
             auto_resume: true,
             auto_next: true,
             main_folder: None,
+            max_volume: 100,
+            hardware_decoding: "auto".into(),
+            subtitle_font: "Leelawadee UI".into(),
+            subtitle_size: 100,
+            subtitle_color: "#FFFFFF".into(),
+            subtitle_outline_color: "#000000".into(),
+            subtitle_outline: 2,
+            subtitle_margin: 40,
+            audio_device: None,
+            passthrough: false,
+            ai_enabled: false,
+            ai_endpoint: "http://localhost:11434".into(),
+            ai_model: None,
+        }
+    }
+}
+
+/// What can only be given to a new engine.
+#[derive(Clone, PartialEq, Debug)]
+pub struct EngineOptions {
+    pub hardware_decoding: String,
+    pub subtitle_font: String,
+    pub subtitle_size: u32,
+    pub subtitle_color: String,
+    pub subtitle_outline_color: String,
+    pub subtitle_outline: u32,
+    pub subtitle_margin: u32,
+    pub audio_device: Option<String>,
+    pub passthrough: bool,
+    pub hdr_to_sdr: bool,
+}
+
+impl Settings {
+    pub fn engine_options(&self, hdr_to_sdr: bool) -> EngineOptions {
+        EngineOptions {
+            hardware_decoding: self.hardware_decoding.clone(),
+            subtitle_font: self.subtitle_font.clone(),
+            subtitle_size: self.subtitle_size,
+            subtitle_color: self.subtitle_color.clone(),
+            subtitle_outline_color: self.subtitle_outline_color.clone(),
+            subtitle_outline: self.subtitle_outline,
+            subtitle_margin: self.subtitle_margin,
+            audio_device: self.audio_device.clone(),
+            passthrough: self.passthrough,
+            hdr_to_sdr,
+        }
+    }
+
+    pub fn clamp(&mut self) {
+        let colour = |c: &str| c.len() == 7 && c.starts_with('#') && c[1..].chars().all(|d| d.is_ascii_hexdigit());
+        self.seek_step_seconds = self.seek_step_seconds.clamp(1, 120);
+        self.max_volume = self.max_volume.clamp(100, 200);
+        self.subtitle_size = self.subtitle_size.clamp(50, 200);
+        self.subtitle_outline = self.subtitle_outline.min(6);
+        self.subtitle_margin = self.subtitle_margin.min(300);
+        if !colour(&self.subtitle_color) {
+            self.subtitle_color = "#FFFFFF".into();
+        }
+        if !colour(&self.subtitle_outline_color) {
+            self.subtitle_outline_color = "#000000".into();
+        }
+        if self.subtitle_font.trim().is_empty() {
+            self.subtitle_font = "Leelawadee UI".into();
         }
     }
 }
@@ -36,6 +114,11 @@ pub struct Prefs {
     pub audio_language: Option<String>,
     pub playlist_open: bool,
     pub playlist_width: f64,
+    pub aspect: String,
+    pub adjust: [f32; 4],
+    pub picture_mode: String,
+    pub audio_mode: String,
+    pub hdr_to_sdr: bool,
 }
 
 impl Default for Prefs {
@@ -43,13 +126,15 @@ impl Default for Prefs {
         Prefs {
             volume: 100, muted: false, rate: 1.0, subtitles_on: None, subtitle_language: None,
             audio_language: None, playlist_open: false, playlist_width: 340.0,
+            aspect: "auto".into(), adjust: [1.0; 4], picture_mode: "standard".into(), audio_mode: "normal".into(), hdr_to_sdr: false,
         }
     }
 }
 
 impl Prefs {
     pub fn clamp(&mut self) {
-        self.volume = self.volume.min(100);
+        self.volume = self.volume.min(200);
+        self.adjust = crate::picture::clamp_adjust(self.adjust);
         self.rate = if self.rate.is_finite() { self.rate.clamp(0.25, 2.0) } else { 1.0 };
         self.playlist_width = self.playlist_width.clamp(240.0, 640.0);
     }
@@ -70,8 +155,8 @@ mod tests {
 
     #[test]
     fn out_of_range_preferences_are_pulled_back() {
-        let mut p = Prefs { volume: 180, rate: 9.0, playlist_width: 5.0, ..Prefs::default() };
+        let mut p = Prefs { volume: 250, rate: 9.0, playlist_width: 5.0, ..Prefs::default() };
         p.clamp();
-        assert_eq!((p.volume, p.rate, p.playlist_width), (100, 2.0, 240.0));
+        assert_eq!((p.volume, p.rate, p.playlist_width), (200, 2.0, 240.0));
     }
 }

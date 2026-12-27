@@ -4,6 +4,10 @@ fn extension_in(path: &Path, allowed: &[&str]) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| allowed.iter().any(|a| e.eq_ignore_ascii_case(a)))
 }
 
+pub fn is_subtitle(path: &Path) -> bool {
+    path.extension().is_some_and(|e| ["srt", "ass"].iter().any(|x| e.eq_ignore_ascii_case(x)))
+}
+
 pub fn is_video(path: &Path) -> bool {
     extension_in(path, &["mp4", "mkv", "avi", "mov"])
 }

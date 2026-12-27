@@ -1,17 +1,32 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod ai;
+mod association;
 mod library;
+mod pictures;
 mod session;
 mod windows;
 
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 fn main() {
     tauri::Builder::default()
+        // must come first: a second start hands its file to the window that is open, and ends
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if let Some(main) = app.get_webview_window("main") {
+                let _ = main.unminimize();
+                let _ = main.set_focus();
+            }
+            if let Some(path) = args.get(1) {
+                let _ = app.emit_to("controls", "open-file", path.clone());
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let video = windows::setup(app)?;
+            app.manage(windows::Video(video));
             app.manage(session::Session::start(app.handle().clone(), video));
+            app.manage(pictures::Pictures::default());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -20,7 +35,10 @@ fn main() {
             session::cancel_next, session::set_playlist, session::get_settings, session::set_settings,
             session::toggle_fullscreen, session::drag_window, session::startup_file, session::startup_error,
             session::durations, session::close_player, library::get_library, library::set_main_folder,
-            library::edit_categories, library::lengths
+            library::edit_categories, library::lengths, pictures::picture, pictures::preview, session::set_hdr_to_sdr,
+            session::delay_subtitle, session::delay_audio, session::set_aspect, session::set_picture_mode, session::set_adjust,
+            session::set_audio_mode, session::add_subtitle, session::audio_devices, library::set_card, library::card_entry,
+            ai::ai_sort, ai::ai_name, ai::ai_models, association::association_state, association::set_association
         ])
         .run(tauri::generate_context!())
         .expect("error while running VioPlay");

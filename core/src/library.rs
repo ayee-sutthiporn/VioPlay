@@ -1,6 +1,6 @@
 //! The main page: what is in the folder, as cards. Nothing here changes a file.
 
-use crate::{categories::{self, Rule}, playlist, title::sort_key};
+use crate::{catalog::Catalog, categories::{self, Rule}, playlist, title::sort_key};
 use regex::Regex;
 use serde::Serialize;
 use std::{collections::BTreeMap, fs, path::{Path, PathBuf}, sync::LazyLock};
@@ -16,6 +16,9 @@ pub struct Card {
     pub hidden: bool,
     pub series: bool,
     pub videos: Vec<Video>,
+    /// The title the files give, whatever the card is called now.
+    pub file_title: String,
+    pub named: bool,
 }
 
 static NUMBERED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d+_(.+)$").expect("pattern"));
@@ -64,7 +67,7 @@ fn series_title(root: &Path, folder: &Path) -> String {
     }
 }
 
-pub fn group(root: &Path, files: &[PathBuf], rules: &[Rule]) -> Vec<Card> {
+pub fn group(root: &Path, files: &[PathBuf], rules: &[Rule], catalog: &Catalog) -> Vec<Card> {
     let mut folders: BTreeMap<PathBuf, Vec<PathBuf>> = BTreeMap::new();
     for file in files {
         if let Some(folder) = file.parent() {
@@ -79,6 +82,8 @@ pub fn group(root: &Path, files: &[PathBuf], rules: &[Rule]) -> Vec<Card> {
             key: path.to_string_lossy().into_owned(),
             category: rule.map(|r| r.name.clone()).or_else(|| folder_category(root, folder)),
             hidden: rule.is_some_and(|r| r.hidden),
+            file_title: title.clone(),
+            named: false,
             title,
             series,
             videos,
@@ -101,6 +106,26 @@ pub fn group(root: &Path, files: &[PathBuf], rules: &[Rule]) -> Vec<Card> {
         }
     }
 
+    // what was decided in the app wins over the files and the rules
+    for card in &mut cards {
+        let entry = catalog.get(&card.key);
+        if let Some(name) = entry.name {
+            card.title = name;
+            card.named = true;
+        }
+        if let Some(category) = entry.category {
+            card.hidden = rules.iter().any(|r| r.hidden && r.name.to_lowercase() == category.to_lowercase());
+            card.category = Some(category);
+        }
+        if card.series {
+            for video in &mut card.videos {
+                if let Some(name) = catalog.get(&video.path).name {
+                    video.title = name;
+                }
+            }
+        }
+    }
+
     // categories in the file's order then by name, the uncategorized last; series before single films
     cards.sort_by_cached_key(|c| {
         let rank = c.category.as_ref().and_then(|n| rules.iter().position(|r| r.name.eq_ignore_ascii_case(n))).unwrap_or(rules.len());
@@ -112,7 +137,7 @@ pub fn group(root: &Path, files: &[PathBuf], rules: &[Rule]) -> Vec<Card> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::categories::Rule;
+    use crate::{catalog::Entry, categories::Rule};
 
     fn files(names: &[&str]) -> Vec<PathBuf> {
         names.iter().map(|n| Path::new(r"C:\films").join(n)).collect()
@@ -123,7 +148,7 @@ mod tests {
         let cards = group(Path::new(r"C:\films"), &files(&[
             r"solo.mp4", r"loose\one.mp4", r"Show\Show EP02.mp4", r"Show\Show EP01.mp4",
             r"02_Anime\a.mp4", r"02_Anime\b.mp4", r"Big\Season 1\x1.mp4", r"Big\Season 1\x2.mp4",
-        ]), &[]);
+        ]), &[], &Catalog::default());
         let titles: Vec<(&str, bool, Option<&str>)> =
             cards.iter().map(|c| (c.title.as_str(), c.series, c.category.as_deref())).collect();
         assert_eq!(titles, [
@@ -139,14 +164,14 @@ mod tests {
             Rule { name: "หนัง".into(), words: vec!["b".into()], hidden: false },
             Rule { name: "Secretive".into(), words: vec!["a".into()], hidden: true },
         ];
-        let cards = group(Path::new(r"C:\films"), &files(&["a.mp4", "b.mp4", "c.mp4"]), &rules);
+        let cards = group(Path::new(r"C:\films"), &files(&["a.mp4", "b.mp4", "c.mp4"]), &rules, &Catalog::default());
         assert_eq!(cards.iter().map(|c| (c.title.as_str(), c.hidden)).collect::<Vec<_>>(), [("b", false), ("a", true), ("c", false)]);
     }
 
     #[test]
     fn the_name_of_the_main_folder_never_counts() {
         let rules = [Rule { name: "No".into(), words: vec!["films".into()], hidden: false }];
-        assert_eq!(group(Path::new(r"C:\films"), &files(&["a.mp4"]), &rules)[0].category, None);
+        assert_eq!(group(Path::new(r"C:\films"), &files(&["a.mp4"]), &rules, &Catalog::default())[0].category, None);
     }
 
     #[test]
@@ -158,5 +183,17 @@ mod tests {
         }
         assert_eq!(scan(dir.path()).unwrap().len(), 2);
         assert!(scan(&dir.path().join("gone")).is_none());
+    }
+
+    #[test]
+    fn names_and_categories_given_in_the_app_win() {
+        let rules = [Rule { name: "Old".into(), words: vec![], hidden: true }];
+        let mut catalog = Catalog::default();
+        catalog.set(r"C:\films\b.mp4", Entry { name: Some("เรื่องบี".into()), category: Some("Old".into()) });
+        catalog.set(r"C:\films\Show\1.mp4", Entry { name: Some("ตอนแรก".into()), category: None });
+        let cards = group(Path::new(r"C:\films"), &files(&["a.mp4", "b.mp4", r"Show\1.mp4", r"Show\2.mp4"]), &rules, &catalog);
+        let found: Vec<(&str, bool, bool)> = cards.iter().map(|c| (c.title.as_str(), c.named, c.hidden)).collect();
+        assert_eq!(found, [("เรื่องบี", true, true), ("Show", false, false), ("a", false, false)]);
+        assert_eq!((cards[0].file_title.as_str(), cards[1].videos[0].title.as_str()), ("b", "ตอนแรก"));
     }
 }

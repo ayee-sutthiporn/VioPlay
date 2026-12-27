@@ -4,6 +4,9 @@
 use tauri::{App, AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
+/// The child window libVLC draws into.
+pub struct Video(pub isize);
+
 pub fn setup(app: &mut App) -> Result<isize, Box<dyn std::error::Error>> {
     let main = app.get_webview_window("main").expect("main window");
     let parent = main.hwnd()?.0 as *mut core::ffi::c_void;

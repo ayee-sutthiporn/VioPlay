@@ -3,7 +3,7 @@ import { chips, sections } from "./sections";
 import type { Card } from "./api";
 
 const card = (title: string, category: string | null, hidden = false): Card =>
-  ({ key: title, title, category, hidden, series: false, videos: [], progress: [] });
+  ({ key: title, title, category, hidden, series: false, videos: [], progress: [], file_title: title, named: false });
 const cards = [card("a", "A"), card("b", "A"), card("s", "S", true), card("z", null)];
 
 test("everything is grouped by category and leaves hidden ones out", () => {
