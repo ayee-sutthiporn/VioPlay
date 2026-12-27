@@ -29,6 +29,8 @@
     claude: settings.subtitle_claude_model,
     whisper: settings.whisper_model ?? "",
   });
+  const tabs = ["เล่นวิดีโอ", "ซับ", "AI", "Windows"];
+  let tab = $state(tabs[0]);
   let models = $state<string[]>([]);
   let modelNote = $state("");
   async function loadModels() {
@@ -87,54 +89,64 @@
 </script>
 
 <div class="panel">
-  <label>ระยะข้ามด้วยปุ่มลูกศร (วินาที)<input type="number" min="1" max="120" bind:value={draft.step} /></label>
-  <label>ภาษาเสียงที่ชอบ (เรียงตามลำดับ)<input type="text" bind:value={draft.audio} /></label>
-  <label>ภาษาซับที่ชอบ (เว้นว่าง = ปิดซับ)<input type="text" bind:value={draft.subtitle} /></label>
-  <label class="check"><input type="checkbox" bind:checked={draft.resume} />ดูต่อจากตำแหน่งเดิมอัตโนมัติ</label>
-  <label class="check"><input type="checkbox" bind:checked={draft.next} />เล่นตอนถัดไปอัตโนมัติ</label>
-  <label>ระดับเสียงสูงสุด (%, เกิน 100 คือเร่งเสียง)<input type="number" min="100" max="200" bind:value={draft.volume} /></label>
-  <label>อุปกรณ์เสียง<select bind:value={draft.device}>
-    <option value="">ค่าของ Windows</option>
-    {#each devices as device}<option value={device.id}>{device.name}</option>{/each}
-  </select></label>
-  <label class="check"><input type="checkbox" bind:checked={draft.passthrough} />ส่ง Dolby/DTS ไปเครื่องเสียงโดยตรง (passthrough)</label>
-  <label>ถอดรหัสวิดีโอด้วยการ์ดจอ<select bind:value={draft.decoding}>
-    <option value="auto">อัตโนมัติ</option><option value="on">เปิด</option><option value="off">ปิด</option>
-  </select></label>
-  <h3>ซับไตเติล</h3>
-  <label>ฟอนต์<input type="text" bind:value={draft.font} /></label>
-  <label>ขนาด (%)<input type="number" min="50" max="200" bind:value={draft.size} /></label>
-  <label class="check"><input type="color" bind:value={draft.color} />สีตัวอักษร</label>
-  <label class="check"><input type="color" bind:value={draft.outlineColor} />สีขอบ</label>
-  <label>ความหนาขอบ (0–6)<input type="number" min="0" max="6" bind:value={draft.outline} /></label>
-  <label>ระยะจากขอบล่าง (พิกเซล)<input type="number" min="0" max="300" bind:value={draft.margin} /></label>
-  <h3>Windows</h3>
-  <label class="check"><input type="checkbox" bind:checked={associated} />ใช้ VioPlay เปิดไฟล์วิดีโอ (mp4, mkv, avi, mov)</label>
-  <p class="hint">หลังบันทึก เลือก VioPlay ใน ตั้งค่า Windows › แอป › แอปเริ่มต้น</p>
-  <h3>AI (Ollama ในเครื่องนี้)</h3>
-  <label class="check"><input type="checkbox" bind:checked={draft.ai} />ใช้ AI แยกหมวดและตั้งชื่อจากชื่อไฟล์</label>
-  <label>ที่อยู่ Ollama<input type="text" bind:value={draft.endpoint} /></label>
-  <label>โมเดล<input type="text" list="models" bind:value={draft.model} />
-    <datalist id="models">{#each models as model}<option value={model}></option>{/each}</datalist></label>
-  <div class="load"><button onclick={loadModels}>โหลดรายชื่อโมเดล</button><span>{modelNote}</span></div>
-  {#if models.length}
-    <label>เลือกจากที่พบ<select bind:value={draft.model}>
-      {#each models as model}<option value={model}>{model}</option>{/each}
-    </select></label>
-  {/if}
-  <h3>ทำซับไทยด้วย AI</h3>
-  <label>ผู้แปล<select bind:value={draft.translator}>
-    <option value="ollama">Ollama (ในเครื่องนี้)</option>
-    <option value="claude">Claude CLI</option>
-  </select></label>
-  {#if draft.translator === "claude"}
-    <label>โมเดล Claude<input type="text" bind:value={draft.claude} /></label>
-    <p class="hint">ข้อความในซับจะถูกส่งไปที่ Anthropic และใช้โควตาบัญชีของคุณ ไม่ส่งชื่อไฟล์</p>
-  {:else}
-    <label>โมเดล Ollama สำหรับแปล<input type="text" list="models" bind:value={draft.ollama} /></label>
-  {/if}
-  <label>โมเดลถอดเสียง (เว้นว่าง = ตัวที่มากับแอป)<input type="text" bind:value={draft.whisper} /></label>
-  <div class="load"><button onclick={pickWhisper}>เลือกไฟล์โมเดล…</button></div>
+  <div class="tabs" role="tablist">
+    {#each tabs as name}
+      <button role="tab" aria-selected={tab === name} class={{ on: tab === name }} onclick={() => (tab = name)}>{name}</button>
+    {/each}
+  </div>
+  <div class="page" role="tabpanel">
+    {#if tab === "เล่นวิดีโอ"}
+      <label>ระยะข้ามด้วยปุ่มลูกศร (วินาที)<input type="number" min="1" max="120" bind:value={draft.step} /></label>
+      <label>ภาษาเสียงที่ชอบ (เรียงตามลำดับ)<input type="text" bind:value={draft.audio} /></label>
+      <label class="check"><input type="checkbox" bind:checked={draft.resume} />ดูต่อจากตำแหน่งเดิมอัตโนมัติ</label>
+      <label class="check"><input type="checkbox" bind:checked={draft.next} />เล่นตอนถัดไปอัตโนมัติ</label>
+      <label>ระดับเสียงสูงสุด (%, เกิน 100 คือเร่งเสียง)<input type="number" min="100" max="200" bind:value={draft.volume} /></label>
+      <label>อุปกรณ์เสียง<select bind:value={draft.device}>
+        <option value="">ค่าของ Windows</option>
+        {#each devices as device}<option value={device.id}>{device.name}</option>{/each}
+      </select></label>
+      <label class="check"><input type="checkbox" bind:checked={draft.passthrough} />ส่ง Dolby/DTS ไปเครื่องเสียงโดยตรง (passthrough)</label>
+      <label>ถอดรหัสวิดีโอด้วยการ์ดจอ<select bind:value={draft.decoding}>
+        <option value="auto">อัตโนมัติ</option><option value="on">เปิด</option><option value="off">ปิด</option>
+      </select></label>
+    {:else if tab === "ซับ"}
+      <label>ภาษาซับที่ชอบ (เว้นว่าง = ปิดซับ)<input type="text" bind:value={draft.subtitle} /></label>
+      <label>ฟอนต์<input type="text" bind:value={draft.font} /></label>
+      <label>ขนาด (%)<input type="number" min="50" max="200" bind:value={draft.size} /></label>
+      <label class="check"><input type="color" bind:value={draft.color} />สีตัวอักษร</label>
+      <label class="check"><input type="color" bind:value={draft.outlineColor} />สีขอบ</label>
+      <label>ความหนาขอบ (0–6)<input type="number" min="0" max="6" bind:value={draft.outline} /></label>
+      <label>ระยะจากขอบล่าง (พิกเซล)<input type="number" min="0" max="300" bind:value={draft.margin} /></label>
+    {:else if tab === "AI"}
+      <h3>AI (Ollama ในเครื่องนี้)</h3>
+      <label class="check"><input type="checkbox" bind:checked={draft.ai} />ใช้ AI แยกหมวดและตั้งชื่อจากชื่อไฟล์</label>
+      <label>ที่อยู่ Ollama<input type="text" bind:value={draft.endpoint} /></label>
+      <label>โมเดล<input type="text" list="models" bind:value={draft.model} />
+        <datalist id="models">{#each models as model}<option value={model}></option>{/each}</datalist></label>
+      <div class="load"><button onclick={loadModels}>โหลดรายชื่อโมเดล</button><span>{modelNote}</span></div>
+      {#if models.length}
+        <label>เลือกจากที่พบ<select bind:value={draft.model}>
+          {#each models as model}<option value={model}>{model}</option>{/each}
+        </select></label>
+      {/if}
+      <h3>ทำซับไทยด้วย AI</h3>
+      <label>ผู้แปล<select bind:value={draft.translator}>
+        <option value="ollama">Ollama (ในเครื่องนี้)</option>
+        <option value="claude">Claude CLI</option>
+      </select></label>
+      {#if draft.translator === "claude"}
+        <label>โมเดล Claude<input type="text" bind:value={draft.claude} /></label>
+        <p class="hint">ข้อความในซับจะถูกส่งไปที่ Anthropic และใช้โควตาบัญชีของคุณ ไม่ส่งชื่อไฟล์</p>
+      {:else}
+        <label>โมเดล Ollama สำหรับแปล<input type="text" list="models" bind:value={draft.ollama} /></label>
+      {/if}
+      <label>โมเดลถอดเสียง (เว้นว่าง = ตัวที่มากับแอป)<input type="text" bind:value={draft.whisper} /></label>
+      <div class="load"><button onclick={pickWhisper}>เลือกไฟล์โมเดล…</button></div>
+    {:else}
+      <label class="check"><input type="checkbox" bind:checked={associated} />ใช้ VioPlay เปิดไฟล์วิดีโอ (mp4, mkv, avi, mov)</label>
+      <p class="hint">หลังบันทึก เลือก VioPlay ใน ตั้งค่า Windows › แอป › แอปเริ่มต้น</p>
+    {/if}
+  </div>
   <div class="buttons">
     <button onclick={() => onClose(null)}>ปิด</button>
     <button class="main" onclick={save}>บันทึก</button>
@@ -142,8 +154,14 @@
 </div>
 
 <style>
-  .panel { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 340px; max-height: 90vh;
-           overflow-y: auto; padding: 20px; border-radius: 20px; background: rgba(20, 18, 40, 0.96); color-scheme: dark; }
+  /* one height for every tab, so that changing tab moves nothing; only the page scrolls */
+  .panel { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 380px; height: min(560px, 90vh);
+           box-sizing: border-box; display: flex; flex-direction: column; gap: 12px; padding: 16px 20px; border-radius: 20px;
+           background: rgba(20, 18, 40, 0.96); color-scheme: dark; }
+  .tabs { display: flex; gap: 4px; }
+  .tabs button { flex: 1; padding: 8px 4px; background: transparent; opacity: 0.7; }
+  .tabs button.on { background: #3a365a; opacity: 1; }
+  .page { flex: 1; min-height: 0; overflow-y: auto; padding-right: 8px; scrollbar-width: thin; scrollbar-color: #3a365a transparent; }
   label { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; }
   label.check { flex-direction: row; align-items: center; gap: 8px; }
   input[type="text"], input[type="number"] { border: 0; border-radius: 10px; padding: 8px; color: #fff; background: #26223f; }
@@ -151,7 +169,6 @@
   .load { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; font-size: 12px; }
   .hint { margin: -6px 0 12px; font-size: 12px; opacity: 0.7; }
   h3 { margin: 4px 0 8px; font-size: 14px; }
-  .buttons { position: sticky; bottom: -20px; padding: 8px 0; background: #14122a; }
   input[type="checkbox"] { accent-color: #7c5cff; }
   .buttons { display: flex; justify-content: flex-end; gap: 8px; }
   button { border: 0; border-radius: 16px; padding: 8px 18px; color: #fff; background: #3a365a; cursor: pointer; }
