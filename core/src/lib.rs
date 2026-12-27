@@ -6,3 +6,4 @@ pub mod settings;
 pub mod store;
 pub mod episode;
 pub mod title;
+pub mod categories;
