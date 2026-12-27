@@ -17,3 +17,5 @@ pub mod pictures;
 pub mod association;
 pub mod secret;
 pub mod vault;
+pub mod srt;
+pub mod translate;
