@@ -1,0 +1,1 @@
+{ "identifier": "default", "windows": ["main", "controls"], "permissions": ["core:default", "dialog:default"] }

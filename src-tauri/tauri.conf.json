@@ -1,0 +1,10 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "VioPlay",
+  "identifier": "local.vioplay.app",
+  "build": { "frontendDist": "../ui/dist" },
+  "app": {
+    "windows": [{ "label": "main", "title": "VioPlay", "url": "blank.html", "width": 1100, "height": 650, "minWidth": 640, "minHeight": 360 }]
+  },
+  "bundle": { "active": false, "icon": ["icons/icon.ico"] }
+}
