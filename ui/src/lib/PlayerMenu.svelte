@@ -6,10 +6,17 @@
       onOpen: () => void; onSettings: () => void; onHome: () => void } = $props();
 
   interface Row { label: string; checked?: boolean; rows?: Row[]; pick?: () => void }
-  // a sub-list replaces the menu, so it always fits the smallest window
-  let inside = $state<string | null>(null);
   let width = $state(0);
   let height = $state(0);
+  // the list that is open beside the menu, level with its row
+  let open = $state<{ label: string; top: number } | null>(null);
+  let subWidth = $state(0);
+  let subHeight = $state(0);
+  const left = $derived(Math.max(4, Math.min(x, window.innerWidth - width - 4)));
+  const top = $derived(Math.max(4, Math.min(y, window.innerHeight - height - 4)));
+  // to the right when it fits there, else to the left
+  const subLeft = $derived(left + width + subWidth + 4 <= window.innerWidth ? left + width - 2 : Math.max(4, left - subWidth + 2));
+  const subTop = $derived(Math.max(4, Math.min((open?.top ?? 0) - 6, window.innerHeight - subHeight - 4)));
 
   const act = (command: string, args: Record<string, unknown> = {}) => () => send(command, args);
   const choices = (command: string, key: string, list: [string, string][], chosen: string): Row[] =>
@@ -33,25 +40,36 @@
     { label: "ตั้งค่า", pick: onSettings },
     { label: "กลับหน้าหลัก", pick: onHome },
   ]);
-  const shown = $derived(inside ? (rows.find((r) => r.label === inside)?.rows ?? []) : rows);
+  const sub = $derived(rows.find((r) => r.label === open?.label)?.rows);
 
-  function choose(row: Row) {
-    if (row.rows) inside = row.label;
+  function point(row: Row, e: Event) {
+    open = row.rows ? { label: row.label, top: (e.currentTarget as HTMLElement).getBoundingClientRect().top } : null;
+  }
+  function choose(row: Row, e: Event) {
+    if (row.rows) point(row, e); // a tap or the keyboard has no pointing
     else { onClose(); row.pick?.(); }
   }
 </script>
 
+{#snippet line(row: Row)}
+  <span class="check">{row.checked ? "✓" : ""}</span><span class="label">{row.label}</span>{#if row.rows}<span>›</span>{/if}
+{/snippet}
+
 <div class="shade" role="presentation" onpointerdown={onClose} oncontextmenu={(e) => { e.preventDefault(); onClose(); }}></div>
-<div class="menu" role="menu" bind:offsetWidth={width} bind:offsetHeight={height}
-     style:left="{Math.max(4, Math.min(x, window.innerWidth - width - 4))}px"
-     style:top="{Math.max(4, Math.min(y, window.innerHeight - height - 4))}px">
-  {#if inside}<button class="back" onclick={() => (inside = null)}>‹ {inside}</button>{/if}
-  {#each shown as row}
-    <button role="menuitem" onclick={() => choose(row)}>
-      <span class="check">{row.checked ? "✓" : ""}</span><span class="label">{row.label}</span>{#if row.rows}<span>›</span>{/if}
-    </button>
-  {:else}<p>ไม่มีแทร็ก</p>{/each}
+<div class="menu" role="menu" bind:offsetWidth={width} bind:offsetHeight={height} style:left="{left}px" style:top="{top}px"
+     onscroll={() => (open = null)}>
+  {#each rows as row}
+    <button role="menuitem" class={{ opened: open?.label === row.label }} onpointerenter={(e) => point(row, e)}
+            onclick={(e) => choose(row, e)}>{@render line(row)}</button>
+  {/each}
 </div>
+{#if sub}
+  <div class="menu sub" role="menu" bind:offsetWidth={subWidth} bind:offsetHeight={subHeight} style:left="{subLeft}px" style:top="{subTop}px">
+    {#each sub as row}
+      <button role="menuitem" onclick={(e) => choose(row, e)}>{@render line(row)}</button>
+    {:else}<p>ไม่มีแทร็ก</p>{/each}
+  </div>
+{/if}
 
 <style>
   .shade { position: fixed; inset: 0; }
@@ -59,8 +77,8 @@
           background: rgba(20, 18, 40, 0.97); color-scheme: dark; box-shadow: 0 8px 24px #0008; }
   button { display: flex; width: 100%; gap: 6px; padding: 4px 8px; border: 0; border-radius: 8px; color: #fff; background: transparent;
            text-align: left; cursor: pointer; }
-  button:hover { background: rgba(124, 92, 255, 0.45); }
-  .back { font-weight: 600; }
+  .sub { width: 190px; }
+  button:hover, button.opened { background: rgba(124, 92, 255, 0.45); }
   .check { width: 14px; flex: none; }
   .label { flex: 1; overflow-wrap: anywhere; }
   p { margin: 4px 8px; opacity: 0.7; }

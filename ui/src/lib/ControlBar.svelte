@@ -3,14 +3,17 @@
   import Icon from "./Icon.svelte";
   import SeekBar from "./SeekBar.svelte";
 
-  let { view, onPlaylist, onOpen, onSettings, onPicture }:
-    { view: Snapshot; onPlaylist: () => void; onOpen: () => void; onSettings: () => void; onPicture: () => void } = $props();
+  let { view, onPlaylist, onOpen, onSettings, onPicture, height = $bindable(0) }:
+    { view: Snapshot; onPlaylist: () => void; onOpen: () => void; onSettings: () => void; onPicture: () => void; height?: number } = $props();
   const value = (e: Event) => Number((e.currentTarget as HTMLInputElement | HTMLSelectElement).value);
   // a focused control must not take the arrows and Space away from the player
   const release = (e: Event) => (e.currentTarget as HTMLElement).blur();
+  // the exact height, fractions included: the playlist ends where the bar begins
+  let box = $state<ResizeObserverSize[]>();
+  $effect(() => { if (box) height = box[0].blockSize; });
 </script>
 
-<div class="bar">
+<div class="bar" bind:borderBoxSize={box}>
   <div class="row">
     <span class="time">{clock(view.time_ms)}</span>
     <SeekBar time={view.time_ms} length={view.length_ms} title={view.title} chapters={view.chapters} />
@@ -49,7 +52,7 @@
 </div>
 
 <style>
-  .bar { position: fixed; left: 16px; right: 16px; bottom: 16px; padding: 10px 16px; border-radius: 20px;
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; padding: 10px 16px;
          background: rgba(20, 18, 40, 0.78); color-scheme: dark; }
   .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
   .row + .row { margin-top: 8px; }

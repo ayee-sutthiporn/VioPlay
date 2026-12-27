@@ -107,7 +107,7 @@
     <button onclick={pickFolder}><Icon name="folder" size={18} />เลือกโฟลเดอร์</button>
     <button onclick={onOpenFile}><Icon name="film" size={18} />เปิดไฟล์</button>
     <button onclick={reload}><Icon name="refresh" size={18} />สแกนใหม่</button>
-    <button onclick={onSettings}><Icon name="settings" size={18} />ตั้งค่า</button>
+    <button onclick={onSettings}><Icon name="gear" size={18} />ตั้งค่า</button>
   </header>
   <nav>
     {#each chips(page.cards) as [name, value]}

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { clock, send, type Snapshot } from "./api";
 
-  let { view }: { view: Snapshot } = $props();
+  let { view, bottom }: { view: Snapshot; bottom: number } = $props();
   let lengths = $state<(number | null)[]>([]);
   let width = $state<number | null>(null);
   let list: HTMLElement;
@@ -33,7 +33,7 @@
   }
 </script>
 
-<aside style:width="{shown}px">
+<aside style:width="{shown}px" style:bottom="{bottom}px">
   <div class="grip" role="separator" onpointerdown={down} onpointermove={move} onpointerup={up}></div>
   <div class="list" bind:this={list}>
     {#each view.playlist as item, index}
@@ -47,8 +47,7 @@
 </aside>
 
 <style>
-  aside { position: fixed; top: 0; right: 0; bottom: 120px; display: flex; background: rgba(20, 18, 40, 0.9);
-          border-radius: 0 0 0 20px; }
+  aside { position: fixed; top: 0; right: 0; display: flex; background: rgba(20, 18, 40, 0.9); }
   .grip { width: 6px; cursor: ew-resize; }
   .list { flex: 1; overflow-y: auto; padding: 10px 8px; color-scheme: dark; }
   button { display: flex; width: 100%; gap: 8px; padding: 8px; border: 0; border-radius: 10px; color: #fff;

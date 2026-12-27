@@ -21,6 +21,7 @@
   });
   let showSettings = $state(false);
   let showPicture = $state(false);
+  let barHeight = $state(0);
   let menu = $state<{ x: number; y: number } | null>(null);
   let shifted = $state<string | null>(null);
   let shiftedTimer: number | undefined;
@@ -174,8 +175,8 @@
   {/if}
 
   {#if visible}
-    {#if view.playlist_open}<Playlist {view} />{/if}
-    <ControlBar {view} onPlaylist={togglePlaylist} onOpen={pickFile} onSettings={() => (showSettings = !showSettings)}
+    {#if view.playlist_open}<Playlist {view} bottom={barHeight} />{/if}
+    <ControlBar {view} bind:height={barHeight} onPlaylist={togglePlaylist} onOpen={pickFile} onSettings={() => (showSettings = !showSettings)}
                 onPicture={() => (showPicture = !showPicture)} />
   {/if}
 
@@ -206,7 +207,7 @@
   /* almost invisible rather than transparent: a fully transparent pixel lets the click fall through the window */
   .picture { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.004); }
   .picture.idle { cursor: none; }
-  .home { position: fixed; top: 16px; left: 16px; display: inline-flex; align-items: center; gap: 6px; height: 34px; border: 0; border-radius: 17px; padding: 0 16px 0 12px; color: #fff;
+  .home { position: fixed; top: 0; left: 0; display: inline-flex; align-items: center; gap: 6px; height: 34px; border: 0; border-radius: 0 0 17px 0; padding: 0 16px 0 12px; color: #fff;
           background: rgba(20, 18, 40, 0.78); cursor: pointer; }
   .notice { position: fixed; top: 45%; left: 50%; transform: translateX(-50%); padding: 10px 18px; border-radius: 16px;
             background: rgba(20, 18, 40, 0.85); pointer-events: none; white-space: nowrap; }
