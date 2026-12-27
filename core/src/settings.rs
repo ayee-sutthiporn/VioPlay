@@ -28,6 +28,8 @@ pub struct Settings {
     pub translator: String,
     pub subtitle_ollama_model: Option<String>,
     pub subtitle_claude_model: String,
+    /// The model whisper listens with; None is the one that comes with the app.
+    pub whisper_model: Option<String>,
 }
 
 impl Default for Settings {
@@ -55,6 +57,7 @@ impl Default for Settings {
             translator: "ollama".into(),
             subtitle_ollama_model: None,
             subtitle_claude_model: "sonnet".into(),
+            whisper_model: None,
         }
     }
 }

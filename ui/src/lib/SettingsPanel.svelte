@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { open } from "@tauri-apps/plugin-dialog";
   import { send, type Settings } from "./api";
 
   let { settings, onClose }: { settings: Settings; onClose: (saved: Settings | null) => void } = $props();
@@ -26,6 +27,7 @@
     translator: settings.translator,
     ollama: settings.subtitle_ollama_model ?? "",
     claude: settings.subtitle_claude_model,
+    whisper: settings.whisper_model ?? "",
   });
   let models = $state<string[]>([]);
   let modelNote = $state("");
@@ -37,6 +39,10 @@
     } catch (e) {
       modelNote = String(e);
     }
+  }
+  async function pickWhisper() {
+    const file = await open({ filters: [{ name: "โมเดล whisper", extensions: ["bin"] }] });
+    if (typeof file === "string") draft.whisper = file;
   }
   let devices = $state<{ id: string; name: string }[]>([]);
   let associated = $state(false);
@@ -72,6 +78,7 @@
       translator: draft.translator,
       subtitle_ollama_model: draft.ollama.trim() || null,
       subtitle_claude_model: draft.claude.trim() || "sonnet",
+      whisper_model: draft.whisper.trim() || null,
     };
     send("set_settings", { settings: saved });
     if (associated !== associatedBefore) send("set_association", { on: associated });
@@ -126,6 +133,8 @@
   {:else}
     <label>โมเดล Ollama สำหรับแปล<input type="text" list="models" bind:value={draft.ollama} /></label>
   {/if}
+  <label>โมเดลถอดเสียง (เว้นว่าง = ตัวที่มากับแอป)<input type="text" bind:value={draft.whisper} /></label>
+  <div class="load"><button onclick={pickWhisper}>เลือกไฟล์โมเดล…</button></div>
   <div class="buttons">
     <button onclick={() => onClose(null)}>ปิด</button>
     <button class="main" onclick={save}>บันทึก</button>

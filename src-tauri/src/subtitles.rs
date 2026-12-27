@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 use tauri::{AppHandle, Emitter, State};
-use vioplay_core::{ai, ai_subtitles, settings::Settings, secret, subtitle_job::{self, Source, Work}, translate::{self, Failure}};
+use vioplay_core::{ai, ai_subtitles, settings::Settings, secret, subtitle_job::{self, Source, Step, Work}, translate::{self, Failure}};
 
 #[derive(Default)]
 pub struct Jobs(Arc<Mutex<Option<(PathBuf, Arc<AtomicBool>)>>>);
@@ -38,6 +38,8 @@ impl Jobs {
 
 #[derive(Serialize, Clone, Default)]
 struct Progress {
+    /// "listen" or "translate"
+    step: &'static str,
     done: usize,
     total: usize,
     finished: bool,
@@ -60,6 +62,29 @@ fn program(name: &str) -> PathBuf {
         .and_then(|exe| exe.parent().map(|f| f.join(format!("{name}.exe"))))
         .filter(|p| p.is_file())
         .unwrap_or_else(|| name.into())
+}
+
+/// whisper-cli and its model: beside the app, else what was built in vendor/whisper. The settings may name another model.
+fn whisper(settings: &Settings) -> Result<(PathBuf, PathBuf), String> {
+    let exe = std::env::current_exe().unwrap_or_default();
+    let find = |beside: &str, built: &str| {
+        let beside = exe.parent().map(|f| f.join(beside)).filter(|p| p.is_file());
+        beside.or_else(|| exe.ancestors().map(|a| a.join("vendor/whisper").join(built)).find(|p| p.is_file()))
+    };
+    let cli = find("whisper-cli.exe", "build/bin/whisper-cli.exe").ok_or("ไม่พบ whisper-cli (ดู scripts/fetch-whisper.ps1)")?;
+    let model = match settings.whisper_model.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
+        Some(chosen) => Some(PathBuf::from(chosen)).filter(|p| p.is_absolute() && p.is_file()),
+        None => find("models/ggml-large-v3-turbo.bin", "models/ggml-large-v3-turbo.bin"),
+    };
+    Ok((cli, model.ok_or("ไม่พบโมเดลถอดเสียง เลือกไฟล์ในตั้งค่า")?))
+}
+
+/// Asked before listening, so that the minutes it takes are not spent for nothing.
+fn translator_answers(settings: &Settings) -> bool {
+    ai::local_endpoint(&settings.ai_endpoint).is_some_and(|endpoint| {
+        let agent = ureq::AgentBuilder::new().redirects(0).timeout(Duration::from_secs(5)).build();
+        agent.get(&format!("{endpoint}/api/tags")).call().is_ok()
+    })
 }
 
 type Ask = Box<dyn FnMut(&str) -> Result<Vec<(usize, String)>, Failure> + Send>;
@@ -155,14 +180,25 @@ pub fn subtitle_start(
     let stop = Arc::new(AtomicBool::new(false));
     let remote = settings.translator == "claude";
     let mut ask = if remote { claude(&settings, stop.clone()) } else { ollama(&settings, stop.clone())? };
+    let listening = source.starts_with("speech:");
+    let heard_by = if listening { Some(whisper(&settings)?) } else { None };
     *slot = Some((video.clone(), stop.clone()));
     let running = jobs.0.clone();
     std::thread::spawn(move || {
         let tell = |p: Progress| drop(app.emit_to("controls", "subtitle-job", p));
         tell(Progress::default());
         let (ffmpeg, temp, store) = (program("ffmpeg"), temp(), store());
-        let work = Work { ffmpeg: &ffmpeg, video: &video, source: &source, temp: &temp, store: &store };
-        let done = subtitle_job::make(&work, &mut *ask, &mut |done, total| tell(Progress { done, total, ..Progress::default() }), &stop);
+        let heard_by = heard_by.as_ref().map(|(cli, model)| (cli.as_path(), model.as_path()));
+        let work = Work { ffmpeg: &ffmpeg, video: &video, source: &source, temp: &temp, store: &store, whisper: heard_by };
+        let mut progress = |step, done, total| {
+            let step = if step == Step::Listening { "listen" } else { "translate" };
+            tell(Progress { step, done, total, ..Progress::default() })
+        };
+        let done = if listening && !remote && !translator_answers(&settings) {
+            Err(Failure::Unavailable("Ollama ไม่ตอบ เปิดก่อนแล้วลองใหม่".into()))
+        } else {
+            subtitle_job::make(&work, &mut *ask, &mut progress, &stop)
+        };
         if let Ok(mut slot) = running.lock() {
             *slot = None;
         }

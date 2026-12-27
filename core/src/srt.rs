@@ -30,6 +30,19 @@ pub fn parse(text: &str) -> Vec<Cue> {
         .collect()
 }
 
+/// The lines whisper prints as it goes: "[00:00:00.000 --> 00:00:02.840]   words". Noises it names are left out.
+pub fn parse_live(text: &str) -> Vec<Cue> {
+    text.lines()
+        .filter_map(|line| {
+            let (times, words) = line.trim().strip_prefix('[')?.split_once(']')?;
+            let (start, end) = times.split_once("-->")?;
+            let words = words.trim();
+            let noise = (words.starts_with('[') && words.ends_with(']')) || (words.starts_with('(') && words.ends_with(')'));
+            (!words.is_empty() && !noise).then_some(Cue { start_ms: time(start)?, end_ms: time(end)?, text: words.into() })
+        })
+        .collect()
+}
+
 fn stamp(ms: u64) -> String {
     format!("{:02}:{:02}:{:02},{:03}", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000)
 }
@@ -56,6 +69,12 @@ mod tests {
         assert_eq!(cues[0], Cue { start_ms: 1000, end_ms: 2500, text: "Hello\nthere".into() });
         assert_eq!(cues[1].start_ms, 3_723_004);
         assert_eq!(parse(&write(&cues)), cues);
+    }
+
+    #[test]
+    fn reads_what_whisper_prints() {
+        let cues = parse_live("\n[00:00:01.500 --> 00:00:02.000]   Hello.\n[00:00:02.000 --> 00:00:03.000]  [BLANK_AUDIO]\nnoise\n");
+        assert_eq!(cues, [Cue { start_ms: 1500, end_ms: 2000, text: "Hello.".into() }]);
     }
 
     #[test]

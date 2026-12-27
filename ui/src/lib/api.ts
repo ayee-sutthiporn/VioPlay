@@ -17,7 +17,7 @@ export interface Settings {
   subtitle_font: string; subtitle_size: number; subtitle_color: string; subtitle_outline_color: string;
   subtitle_outline: number; subtitle_margin: number; audio_device: string | null; passthrough: boolean;
   ai_enabled: boolean; ai_endpoint: string; ai_model: string | null;
-  translator: string; subtitle_ollama_model: string | null; subtitle_claude_model: string;
+  translator: string; subtitle_ollama_model: string | null; subtitle_claude_model: string; whisper_model: string | null;
 }
 
 export const send = (command: string, args: Record<string, unknown> = {}) => invoke(command, args);

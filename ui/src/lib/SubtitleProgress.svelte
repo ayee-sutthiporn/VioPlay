@@ -5,7 +5,7 @@
 
   // at the bottom of the pages, where it covers no button; at the top while a film shows, clear of the controls
   let { low, secret }: { low: boolean; secret: boolean } = $props();
-  interface Job { done: number; total: number; finished: boolean; cancelled: boolean; error: string | null }
+  interface Job { step: string; done: number; total: number; finished: boolean; cancelled: boolean; error: string | null }
   let job = $state<Job | null>(null);
   let timer: number | undefined;
 
@@ -31,7 +31,7 @@
     {#if job.error}<span class="bad">{job.error}</span><button onclick={() => (job = null)}>ปิด</button>
     {:else if job.finished}<span>ทำซับเสร็จแล้ว</span>
     {:else}
-      <span>{job.total ? `กำลังแปลซับ ${job.done}/${job.total}` : "กำลังอ่านซับ…"}</span>
+      <span>{job.step === "listen" ? `กำลังฟังเสียง ${job.done}%` : job.total ? `กำลังแปลซับ ${job.done}/${job.total}` : "กำลังอ่านซับ…"}</span>
       <progress value={job.done} max={job.total || 1}></progress>
       <button onclick={() => send("subtitle_cancel")}>ยกเลิก</button>
     {/if}

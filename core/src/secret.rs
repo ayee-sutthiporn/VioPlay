@@ -474,9 +474,9 @@ mod tests {
         assert_eq!(found.iter().map(|s| s.label.as_str()).collect::<Vec<_>>(), ["ในไฟล์", "Hidden.srt"]);
         let (temp, store) = (dir.join("temp"), dir.join("store"));
         for source in &found {
-            let work = Work { ffmpeg: Path::new("ffmpeg"), video: &hidden, source: &source.id, temp: &temp, store: &store };
+            let work = Work { ffmpeg: Path::new("ffmpeg"), video: &hidden, source: &source.id, temp: &temp, store: &store, whisper: None };
             let mut asked = String::new();
-            let made = subtitle_job::make(&work, &mut |u| { asked = u.into(); Ok(vec![(0, "คำแปลลับ".into())]) }, &mut |_, _| {}, &stop).unwrap();
+            let made = subtitle_job::make(&work, &mut |u| { asked = u.into(); Ok(vec![(0, "คำแปลลับ".into())]) }, &mut |_, _, _| {}, &stop).unwrap();
             assert!(asked.contains("plain words inside"));
             let on_disk = fs::read(&made).unwrap();
             assert!(!on_disk.windows(12).any(|w| w == "คำแปลลับ".as_bytes().get(..12).unwrap()));
