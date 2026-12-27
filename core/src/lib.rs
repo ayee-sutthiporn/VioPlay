@@ -7,3 +7,4 @@ pub mod store;
 pub mod episode;
 pub mod title;
 pub mod categories;
+pub mod library;

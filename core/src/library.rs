@@ -1,0 +1,162 @@
+//! The main page: what is in the folder, as cards. Nothing here changes a file.
+
+use crate::{categories::{self, Rule}, playlist, title::sort_key};
+use regex::Regex;
+use serde::Serialize;
+use std::{collections::BTreeMap, fs, path::{Path, PathBuf}, sync::LazyLock};
+
+#[derive(Clone, Serialize)]
+pub struct Video { pub path: String, pub title: String }
+
+#[derive(Clone, Serialize)]
+pub struct Card {
+    pub key: String,
+    pub title: String,
+    pub category: Option<String>,
+    pub hidden: bool,
+    pub series: bool,
+    pub videos: Vec<Video>,
+}
+
+static NUMBERED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d+_(.+)$").expect("pattern"));
+static QUALITY_OR_SEASON: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)^(\d{3,4}p|4k|8k|uhd|hd|season ?\d+|s\d+)$").expect("pattern"));
+
+/// Links and junctions are not followed, so a folder that points back at itself cannot loop.
+pub fn scan(root: &Path) -> Option<Vec<PathBuf>> {
+    if !root.is_dir() {
+        return None;
+    }
+    let (mut folders, mut videos) = (vec![root.to_path_buf()], Vec::new());
+    while let Some(folder) = folders.pop() {
+        let Ok(entries) = fs::read_dir(folder) else { continue };
+        for entry in entries.flatten() {
+            let Ok(kind) = entry.file_type() else { continue };
+            if kind.is_dir() {
+                folders.push(entry.path());
+            } else if kind.is_file() && playlist::is_video(&entry.path()) {
+                videos.push(entry.path());
+            }
+        }
+    }
+    Some(videos)
+}
+
+fn name(path: &Path) -> String {
+    path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+fn video(path: &Path) -> Video {
+    let title = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    Video { path: path.to_string_lossy().into_owned(), title }
+}
+
+/// "02_Anime" directly under the main folder sorts its content: it names a category and is not a series itself.
+fn folder_category(root: &Path, folder: &Path) -> Option<String> {
+    let first = folder.strip_prefix(root).ok()?.components().next()?.as_os_str().to_string_lossy().into_owned();
+    NUMBERED.captures(&first).map(|c| c[1].to_string())
+}
+
+fn series_title(root: &Path, folder: &Path) -> String {
+    match folder.parent() {
+        Some(parent) if parent != root && QUALITY_OR_SEASON.is_match(&name(folder)) => format!("{} — {}", name(parent), name(folder)),
+        _ => name(folder),
+    }
+}
+
+pub fn group(root: &Path, files: &[PathBuf], rules: &[Rule]) -> Vec<Card> {
+    let mut folders: BTreeMap<PathBuf, Vec<PathBuf>> = BTreeMap::new();
+    for file in files {
+        if let Some(folder) = file.parent() {
+            folders.entry(folder.to_path_buf()).or_default().push(file.clone());
+        }
+    }
+
+    let card = |path: &Path, title: String, folder: &Path, series: bool, videos: Vec<Video>| {
+        let relative = path.strip_prefix(root).unwrap_or(path).to_string_lossy().into_owned();
+        let rule = categories::matching(rules, &relative, &title);
+        Card {
+            key: path.to_string_lossy().into_owned(),
+            category: rule.map(|r| r.name.clone()).or_else(|| folder_category(root, folder)),
+            hidden: rule.is_some_and(|r| r.hidden),
+            title,
+            series,
+            videos,
+        }
+    };
+
+    let mut cards = Vec::new();
+    for (folder, mut inside) in folders {
+        let is_top = folder == root;
+        let is_category = folder.parent() == Some(root) && NUMBERED.is_match(&name(&folder));
+        if inside.len() > 1 && !is_top && !is_category {
+            inside.sort_by(|a, b| playlist::episode_order(a, b));
+            let videos = inside.iter().map(|p| video(p)).collect();
+            cards.push(card(&folder, series_title(root, &folder), &folder, true, videos));
+        } else {
+            for file in inside {
+                let one = video(&file);
+                cards.push(card(&file, one.title.clone(), &folder, false, vec![one]));
+            }
+        }
+    }
+
+    // categories in the file's order then by name, the uncategorized last; series before single films
+    cards.sort_by_cached_key(|c| {
+        let rank = c.category.as_ref().and_then(|n| rules.iter().position(|r| r.name.eq_ignore_ascii_case(n))).unwrap_or(rules.len());
+        (c.category.is_none(), rank, c.category.as_deref().map(sort_key), !c.series, sort_key(&c.title))
+    });
+    cards
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::categories::Rule;
+
+    fn files(names: &[&str]) -> Vec<PathBuf> {
+        names.iter().map(|n| Path::new(r"C:\films").join(n)).collect()
+    }
+
+    #[test]
+    fn a_folder_with_two_videos_is_a_series_and_numbered_top_folders_are_categories() {
+        let cards = group(Path::new(r"C:\films"), &files(&[
+            r"solo.mp4", r"loose\one.mp4", r"Show\Show EP02.mp4", r"Show\Show EP01.mp4",
+            r"02_Anime\a.mp4", r"02_Anime\b.mp4", r"Big\Season 1\x1.mp4", r"Big\Season 1\x2.mp4",
+        ]), &[]);
+        let titles: Vec<(&str, bool, Option<&str>)> =
+            cards.iter().map(|c| (c.title.as_str(), c.series, c.category.as_deref())).collect();
+        assert_eq!(titles, [
+            ("a", false, Some("Anime")), ("b", false, Some("Anime")),
+            ("Big — Season 1", true, None), ("Show", true, None), ("one", false, None), ("solo", false, None),
+        ]);
+        assert_eq!(cards[3].videos[0].title, "Show EP01");
+    }
+
+    #[test]
+    fn rules_win_over_folders_and_give_the_order() {
+        let rules = [
+            Rule { name: "หนัง".into(), words: vec!["b".into()], hidden: false },
+            Rule { name: "Secretive".into(), words: vec!["a".into()], hidden: true },
+        ];
+        let cards = group(Path::new(r"C:\films"), &files(&["a.mp4", "b.mp4", "c.mp4"]), &rules);
+        assert_eq!(cards.iter().map(|c| (c.title.as_str(), c.hidden)).collect::<Vec<_>>(), [("b", false), ("a", true), ("c", false)]);
+    }
+
+    #[test]
+    fn the_name_of_the_main_folder_never_counts() {
+        let rules = [Rule { name: "No".into(), words: vec!["films".into()], hidden: false }];
+        assert_eq!(group(Path::new(r"C:\films"), &files(&["a.mp4"]), &rules)[0].category, None);
+    }
+
+    #[test]
+    fn scans_sub_folders_and_skips_other_files() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("sub")).unwrap();
+        for name in ["a.MKV", "note.txt", r"sub\b.mp4"] {
+            std::fs::write(dir.path().join(name), "").unwrap();
+        }
+        assert_eq!(scan(dir.path()).unwrap().len(), 2);
+        assert!(scan(&dir.path().join("gone")).is_none());
+    }
+}
