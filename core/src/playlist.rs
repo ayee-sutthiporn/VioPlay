@@ -54,8 +54,16 @@ fn files_beside(video: &Path) -> Vec<PathBuf> {
     files
 }
 
+/// Episodes by season and number first, everything else by name.
+pub fn episode_order(a: &Path, b: &Path) -> Ordering {
+    let key = |p: &Path| crate::episode::number(&stem(p)).map_or((1, 0, 0), |(season, episode)| (0, season, episode));
+    key(a).cmp(&key(b)).then_with(|| natural(&a.to_string_lossy(), &b.to_string_lossy()))
+}
+
 pub fn videos_beside(video: &Path) -> Vec<PathBuf> {
-    files_beside(video).into_iter().filter(|p| is_video(p)).collect()
+    let mut videos: Vec<PathBuf> = files_beside(video).into_iter().filter(|p| is_video(p)).collect();
+    videos.sort_by(|a, b| episode_order(a, b));
+    videos
 }
 
 pub fn subtitles_for(video: &Path) -> Vec<PathBuf> {
@@ -98,5 +106,16 @@ mod tests {
             fs::write(dir.path().join(name), b"x").unwrap();
         }
         assert_eq!(names(&subtitles_for(&dir.path().join("Show.E1.mp4"))), ["Show.E1.srt", "Show.E1.th.ass"]);
+    }
+
+    #[test]
+    fn episodes_come_in_episode_order_even_when_the_names_do_not() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["Show EP02.mp4", "Show Episode 1.mp4", "Extra.mp4"] {
+            std::fs::write(dir.path().join(name), "").unwrap();
+        }
+        let found: Vec<String> = videos_beside(&dir.path().join("Extra.mp4"))
+            .iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        assert_eq!(found, ["Show Episode 1.mp4", "Show EP02.mp4", "Extra.mp4"]);
     }
 }
