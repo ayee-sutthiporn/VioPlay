@@ -1,0 +1,13 @@
+import { expect, test } from "vitest";
+import { action } from "./keys";
+
+test("keys are matched by position, so a Thai layout works", () => {
+  expect(action("KeyM", false, 5)).toEqual(["toggle_mute", {}]);
+  expect(action("Space", false, 5)).toEqual(["toggle", {}]);
+});
+
+test("arrows use the seek step, with Ctrl a minute", () => {
+  expect(action("ArrowRight", false, 10)).toEqual(["seek_by", { ms: 10000 }]);
+  expect(action("ArrowLeft", true, 10)).toEqual(["seek_by", { ms: -60000 }]);
+  expect(action("KeyM", true, 5)).toBeNull();
+});

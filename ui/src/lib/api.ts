@@ -1,0 +1,30 @@
+import { invoke } from "@tauri-apps/api/core";
+
+export interface Track { id: number; label: string; language: string | null }
+export interface Item { name: string; current: boolean }
+export interface Snapshot {
+  state: "idle" | "opening" | "playing" | "paused" | "ended" | "failed";
+  time_ms: number; length_ms: number; title: string; volume: number; muted: boolean; rate: number;
+  audio: Track[]; audio_id: number | null; subtitles: Track[]; subtitle_id: number;
+  playlist: Item[]; next_in_seconds: number | null;
+  playlist_open: boolean; playlist_width: number; fullscreen: boolean; error: string | null;
+}
+export interface Settings {
+  seek_step_seconds: number; audio_languages: string[]; subtitle_languages: string[];
+  auto_resume: boolean; auto_next: boolean;
+}
+
+export const send = (command: string, args: Record<string, unknown> = {}) => invoke(command, args);
+
+export const empty: Snapshot = {
+  state: "idle", time_ms: 0, length_ms: 0, title: "", volume: 100, muted: false, rate: 1,
+  audio: [], audio_id: null, subtitles: [], subtitle_id: -1, playlist: [], next_in_seconds: null,
+  playlist_open: false, playlist_width: 340, fullscreen: false, error: null,
+};
+
+export function clock(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(total / 3600), m = Math.floor((total % 3600) / 60), s = total % 60;
+  const two = (n: number) => String(n).padStart(2, "0");
+  return h ? `${h}:${two(m)}:${two(s)}` : `${m}:${two(s)}`;
+}
