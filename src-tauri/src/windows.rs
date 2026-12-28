@@ -37,13 +37,17 @@ pub fn setup(app: &mut App) -> Result<isize, Box<dyn std::error::Error>> {
         WindowEvent::Focused(true) => {
             let _ = overlay.set_focus();
         }
-        WindowEvent::CloseRequested { .. } => quit(&handle),
+        WindowEvent::CloseRequested { api, .. } => {
+            api.prevent_close();
+            quit(&handle);
+        }
         _ => {}
     });
     keep_title_active(parent as isize, &controls);
     let handle = app.handle().clone();
     controls.on_window_event(move |event| {
-        if let WindowEvent::CloseRequested { .. } = event {
+        if let WindowEvent::CloseRequested { api, .. } = event {
+            api.prevent_close();
             quit(&handle);
         }
     });
@@ -62,15 +66,23 @@ fn keep_title_active(main: isize, controls: &WebviewWindow) {
     });
 }
 
+/// The windows go at once; the tidying up happens aside. It must not run on the thread of the windows: the player asks
+/// that thread about the window between its messages, and each would wait for the other until the time ran out.
 fn quit(app: &AppHandle) {
-    // a job must not leave ffmpeg or claude running, nor its files behind
-    if let Some(jobs) = app.try_state::<crate::subtitles::Jobs>() {
-        jobs.stop(None);
+    for window in app.webview_windows().values() {
+        let _ = window.hide();
     }
-    if let Some(session) = app.try_state::<crate::session::Session>() {
-        session.close();
-    }
-    app.exit(0);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        // a job must not leave ffmpeg or claude running, nor its files behind
+        if let Some(jobs) = app.try_state::<crate::subtitles::Jobs>() {
+            jobs.stop(None);
+        }
+        if let Some(session) = app.try_state::<crate::session::Session>() {
+            session.close();
+        }
+        app.exit(0);
+    });
 }
 
 fn fit(main: &WebviewWindow, controls: &WebviewWindow, video: isize) {
