@@ -163,11 +163,11 @@ pub async fn subtitle_sources(room: State<'_, Room>, path: String) -> Result<Vec
 }
 
 #[tauri::command]
-pub fn subtitle_start(
+pub async fn subtitle_start(
     app: AppHandle,
-    session: State<Session>,
-    jobs: State<Jobs>,
-    room: State<Room>,
+    session: State<'_, Session>,
+    jobs: State<'_, Jobs>,
+    room: State<'_, Room>,
     path: String,
     source: String,
 ) -> Result<(), String> {

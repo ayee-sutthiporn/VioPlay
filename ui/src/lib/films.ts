@@ -1,0 +1,12 @@
+/** What TMDB says about a card. */
+export interface Film {
+  id: number; tv: boolean; title: string; overview: string; year: number | null; rating: number;
+  poster: string | null; backdrop: string | null; picture?: string | null;
+}
+
+export const tmdbLanguage = (lang: string) => ({ th: "th-TH", zh: "zh-CN" })[lang] ?? "en-US";
+
+/** The line under a card: the year and the score, what there is of them. */
+export function about(film: Film): string {
+  return [film.year, film.rating > 0 ? `★ ${film.rating.toFixed(1)}` : null].filter(Boolean).join(" · ");
+}

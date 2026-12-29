@@ -1,0 +1,228 @@
+//! What TMDB is asked about a card, and what it answers. The asking itself is the app's.
+
+use crate::episode;
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, sync::LazyLock};
+
+#[derive(Debug, PartialEq)]
+pub struct Query {
+    pub text: String,
+    pub year: Option<u32>,
+    pub tv: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Info {
+    pub id: u64,
+    pub tv: bool,
+    pub title: String,
+    #[serde(default)]
+    pub overview: String,
+    pub year: Option<u32>,
+    #[serde(default)]
+    pub rating: f32,
+    pub poster: Option<String>,
+    pub backdrop: Option<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Entry {
+    /// None: TMDB had nothing, or the viewer said none of it fits.
+    pub info: Option<Info>,
+    /// Chosen by the viewer: never asked again.
+    pub by_hand: bool,
+    pub asked: String,
+}
+
+/// What is known already, by the card's path in lower case.
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Cache {
+    entries: BTreeMap<String, Entry>,
+}
+
+static BRACKETS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[[^\]]*\]|\{[^}]*\}").expect("pattern"));
+/// Where the title stops and what is said about the file begins.
+static TAGS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(480p|720p|1080p|2160p|4k|uhd|blu-?ray|brrip|bdrip|web-?dl|webrip|hdtv|dvdrip|hdrip|x26[45]|h26[45]|hevc|remux|season \d+|s\d{1,2}(e\d+)?|ep ?\d+|e\d{2,})\b|พากย์|ซับไทย|บรรยายไทย|ตอนที่|ซีซั่น")
+        .expect("pattern")
+});
+static NUMBER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d+").expect("pattern"));
+
+/// The title and year in a file or folder name; None when nothing is left to search for.
+pub fn query(name: &str, series: bool) -> Option<Query> {
+    let tv = series || episode::number(name).is_some();
+    // "Show — Season 2" is how a card of one season is called
+    let name = name.split(" — ").next().unwrap_or(name);
+    let mut text = BRACKETS.replace_all(name, " ").replace(['.', '_'], " ").trim().to_string();
+    // a number the name begins with is the title's own
+    let year = NUMBER
+        .find_iter(&text)
+        .filter(|n| n.start() > 0 && n.len() == 4 && (n.as_str().starts_with("19") || n.as_str().starts_with("20")))
+        .last()
+        .map(|n| (n.start(), n.as_str().parse().ok()));
+    if let Some((at, _)) = year {
+        text.truncate(at);
+    }
+    if let Some(tag) = TAGS.find(&text) {
+        text.truncate(tag.start());
+    }
+    let text = text.replace(['(', ')'], " ").split_whitespace().collect::<Vec<_>>().join(" ");
+    let text = text.trim_matches([' ', '-', ',']).to_string();
+    (text.chars().count() > 1).then(|| Query { text, year: year.and_then(|(_, y)| y), tv })
+}
+
+pub fn search_url(base: &str, query: &Query, language: &str) -> String {
+    let escaped: String = query
+        .text
+        .bytes()
+        .map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
+        .collect();
+    let (kind, year_name) = if query.tv { ("tv", "first_air_date_year") } else { ("movie", "year") };
+    let year = query.year.map(|y| format!("&{year_name}={y}")).unwrap_or_default();
+    format!("{base}/3/search/{kind}?query={escaped}&include_adult=false&language={language}{year}")
+}
+
+/// The answer to a search; None when it is not one.
+pub fn results(json: &str, tv: bool) -> Option<Vec<Info>> {
+    let value: serde_json::Value = serde_json::from_str(json).ok()?;
+    let text = |v: &serde_json::Value| v.as_str().filter(|s| !s.is_empty()).map(str::to_string);
+    let found = value.get("results")?.as_array()?;
+    Some(
+        found
+            .iter()
+            .filter_map(|r| {
+                Some(Info {
+                    id: r["id"].as_u64()?,
+                    tv,
+                    title: text(&r[if tv { "name" } else { "title" }])?,
+                    overview: text(&r["overview"]).unwrap_or_default(),
+                    year: r[if tv { "first_air_date" } else { "release_date" }].as_str().and_then(|d| d.get(..4)?.parse().ok()),
+                    rating: r["vote_average"].as_f64().unwrap_or(0.0) as f32,
+                    poster: text(&r["poster_path"]),
+                    backdrop: text(&r["backdrop_path"]),
+                })
+            })
+            .collect(),
+    )
+}
+
+/// The first of the year asked for, else the first.
+pub fn best(found: Vec<Info>, year: Option<u32>) -> Option<Info> {
+    let at = year.and_then(|y| found.iter().position(|i| i.year == Some(y))).unwrap_or(0);
+    found.into_iter().nth(at)
+}
+
+/// The file name of a picture, only if it can be nothing but a file name.
+pub fn image_name(path: &str) -> Option<&str> {
+    let name = path.strip_prefix('/')?;
+    let (stem, kind) = name.split_once('.')?;
+    let plain = !stem.is_empty() && stem.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    (plain && matches!(kind, "jpg" | "png")).then_some(name)
+}
+
+impl Cache {
+    /// What was found for the card, unless it has to be asked again.
+    pub fn known(&self, key: &str, asked: &str) -> Option<Option<Info>> {
+        let entry = self.entries.get(&key.to_lowercase())?;
+        (entry.by_hand || entry.asked == asked).then(|| entry.info.clone())
+    }
+
+    pub fn set(&mut self, key: &str, entry: Entry) {
+        self.entries.insert(key.to_lowercase(), entry);
+    }
+
+    /// Forgets the card and whatever is inside it. Returns the pictures nothing else uses.
+    pub fn forget(&mut self, key: &str) -> Vec<String> {
+        let key = key.to_lowercase();
+        let inside = format!("{key}\\");
+        let pictures = |e: &Entry| e.info.iter().flat_map(|i| [&i.poster, &i.backdrop]).flatten()
+            .filter_map(|p| image_name(p).map(str::to_string)).collect::<Vec<_>>();
+        let mut gone = Vec::new();
+        self.entries.retain(|k, entry| {
+            let forgotten = *k == key || k.starts_with(&inside);
+            if forgotten {
+                gone.extend(pictures(entry));
+            }
+            !forgotten
+        });
+        let used: Vec<String> = self.entries.values().flat_map(pictures).collect();
+        gone.retain(|p| !used.contains(p));
+        gone.sort();
+        gone.dedup();
+        gone
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn q(text: &str, year: Option<u32>, tv: bool) -> Option<Query> {
+        Some(Query { text: text.into(), year, tv })
+    }
+
+    #[test]
+    fn the_title_and_year_are_cut_out_of_a_file_name() {
+        assert_eq!(query("The.Long.Road.2019.1080p.BluRay.x264-GRP", false), q("The Long Road", Some(2019), false));
+        assert_eq!(query("Night Train (2004) [พากย์ไทย]", false), q("Night Train", Some(2004), false));
+        assert_eq!(query("[Group] Blue Sky 720p", false), q("Blue Sky", None, false));
+        assert_eq!(query("2001 A Voyage 1968", false), q("2001 A Voyage", Some(1968), false));
+        assert_eq!(query("1917", false), q("1917", None, false));
+        assert_eq!(query("Show — Season 2", true), q("Show", None, true));
+        assert_eq!(query("Show.S01E02.720p.WEB-DL", false), q("Show", None, true));
+        assert_eq!(query("เรื่องดัง ตอนที่ 3", false), q("เรื่องดัง", None, true));
+        assert_eq!(query("Charlotte's Web", false), q("Charlotte's Web", None, false));
+        assert_eq!(query("1080p", false), None);
+        assert_eq!(query("[x]", false), None);
+    }
+
+    #[test]
+    fn the_search_address_carries_no_key_and_escapes_the_title() {
+        let url = search_url("http://h", &Query { text: "A & B ก".into(), year: Some(2001), tv: false }, "th-TH");
+        assert_eq!(url, "http://h/3/search/movie?query=A%20%26%20B%20%E0%B8%81&include_adult=false&language=th-TH&year=2001");
+        let url = search_url("http://h", &Query { text: "S".into(), year: Some(2001), tv: true }, "en-US");
+        assert_eq!(url, "http://h/3/search/tv?query=S&include_adult=false&language=en-US&first_air_date_year=2001");
+    }
+
+    #[test]
+    fn reads_films_and_shows_and_prefers_the_year() {
+        let films = r#"{"results":[
+            {"id":1,"title":"One","release_date":"1990-05-01","vote_average":6.25,"poster_path":"/a.jpg","backdrop_path":null},
+            {"id":2,"title":"Two","release_date":"2004-01-01","overview":"o"}]}"#;
+        let found = results(films, false).unwrap();
+        assert_eq!((found[0].year, found[0].rating, found[0].poster.as_deref()), (Some(1990), 6.25, Some("/a.jpg")));
+        assert_eq!(best(found.clone(), Some(2004)).unwrap().id, 2);
+        assert_eq!(best(found.clone(), Some(1800)).unwrap().id, 1);
+        let shows = results(r#"{"results":[{"id":3,"name":"Three","first_air_date":""}]}"#, true).unwrap();
+        assert_eq!((shows[0].title.as_str(), shows[0].year, shows[0].tv), ("Three", None, true));
+        assert_eq!(best(Vec::new(), None), None);
+        assert_eq!(results(r#"{"status_message":"Invalid API key"}"#, false), None);
+    }
+
+    #[test]
+    fn a_picture_path_cannot_leave_its_folder() {
+        assert_eq!(image_name("/aB3_x-9.jpg"), Some("aB3_x-9.jpg"));
+        for bad in ["/../x.jpg", "/a/b.jpg", "a.jpg", "/a.exe", "/.jpg", "/c:x.jpg", "/a.b.jpg"] {
+            assert_eq!(image_name(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn answers_are_kept_until_the_question_changes_and_go_with_the_film() {
+        let info = |backdrop: &str| Info { id: 1, tv: false, title: "t".into(), overview: String::new(), year: None, rating: 0.0,
+                                           poster: Some("/p.jpg".into()), backdrop: Some(backdrop.into()) };
+        let mut cache = Cache::default();
+        cache.set(r"D:\v\Show", Entry { info: Some(info("/a.jpg")), by_hand: false, asked: "x".into() });
+        cache.set(r"D:\v\Show\e1.mp4", Entry { info: None, by_hand: false, asked: "y".into() });
+        cache.set(r"D:\v\Show 2.mp4", Entry { info: Some(info("/b.jpg")), by_hand: true, asked: "z".into() });
+        assert_eq!(cache.known(r"d:\V\show", "x"), Some(Some(info("/a.jpg"))));
+        assert_eq!(cache.known(r"D:\v\Show", "other"), None);
+        assert_eq!(cache.known(r"D:\v\Show 2.mp4", "other"), Some(Some(info("/b.jpg"))));
+        // the poster is still the other card's too
+        assert_eq!(cache.forget(r"D:\v\Show"), ["a.jpg"]);
+        assert_eq!(cache.known(r"D:\v\Show\e1.mp4", "y"), None);
+        assert!(cache.known(r"D:\v\Show 2.mp4", "z").is_some());
+    }
+}

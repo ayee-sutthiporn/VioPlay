@@ -1,14 +1,16 @@
 <script lang="ts">
-  import { t } from "./i18n.svelte";
-  import { tick } from "svelte";
+  import { i18n, t } from "./i18n.svelte";
+  import { tick, untrack } from "svelte";
+  import FilmDialog from "./FilmDialog.svelte";
+  import { about, tmdbLanguage, type Film } from "./films";
   import { open } from "@tauri-apps/plugin-dialog";
   import { emptyPage, send, type Card, type Page } from "./api";
   import { chips, sections } from "./sections";
   import Cards from "./Cards.svelte";
   import Icon from "./Icon.svelte";
-  import logo from "./logo.svg?raw";
   import CardMenu, { type Target } from "./CardMenu.svelte";
   import SubtitleDialog from "./SubtitleDialog.svelte";
+  import DeleteDialog from "./DeleteDialog.svelte";
 
   let { hidden, onPlay, onSettings, onOpenFile }:
     { hidden: boolean; onPlay: (path: string) => void; onSettings: () => void; onOpenFile: () => void } = $props();
@@ -20,17 +22,48 @@
   const scrolled: Record<string, number> = {};
   let menu = $state<Target | null>(null);
   let subtitling = $state<{ path: string; title: string } | null>(null);
+  let deleting = $state<{ paths: string[]; title: string } | null>(null);
   let working = $state<string | null>(null); // what the AI is doing
   let problem = $state<string | null>(null);
   let stop = false;
   let managing = $state(false); // the category menu is open
+  let films = $state<Record<string, Film | null>>({});
+  let tmdb = $state(false); // turned on, and there is a key
+  let looking = 0; // the round of questions under way
+  let showing = $state<{ card: string; title: string; series: boolean } | null>(null);
   const series = $derived(page.cards.find((c) => c.key === openKey) ?? null);
 
   export async function reload() {
     page = (await send("get_library")) as Page;
     if (filter !== null && !chips(page.cards).some(([, f]) => f === filter)) filter = null;
     readLengths(page.cards.filter((c) => !c.series).map((c) => c.videos[0].path));
+    readFilms();
   }
+
+  // one at a time, each card filling in as its answer comes; hidden categories are not asked about
+  async function readFilms() {
+    const round = ++looking;
+    tmdb = (await send("tmdb_ready")) as boolean;
+    if (!tmdb) films = {};
+    const language = tmdbLanguage(i18n.lang);
+    for (const card of tmdb ? page.cards.filter((c) => !c.hidden) : []) {
+      const key = card.series ? card.key : card.videos[0].path;
+      try {
+        const film = (await send("film_info", { card: key, title: card.named ? card.title : card.file_title, series: card.series, language })) as Film | null;
+        if (round !== looking) return;
+        films[key] = film;
+      } catch (e) {
+        // no network or a wrong key: asking the rest would fail the same way
+        if (round === looking) problem = String(e);
+        return;
+      }
+    }
+  }
+  // the language decides what comes back
+  $effect(() => {
+    i18n.lang;
+    untrack(() => { if (page.cards.length) readFilms(); });
+  });
   export function back() {
     if (managing) managing = false;
     else openKey = null;
@@ -40,6 +73,8 @@
     managing = false;
     menu = null;
     subtitling = null;
+    deleting = null;
+    showing = null;
     openKey = null;
     filter = null;
     for (const key in scrolled) delete scrolled[key];
@@ -69,9 +104,21 @@
     scroller.scrollTop = scrolled[next ?? "*"] ?? 0;
   }
 
-  async function pickFolder() {
-    const path = await open({ directory: true, defaultPath: page.folder });
-    if (typeof path === "string") { await send("set_main_folder", { path }); await reload(); }
+  async function addFolder() {
+    const path = await open({ directory: true, defaultPath: page.folders[0] });
+    if (typeof path !== "string") return;
+    problem = null;
+    try {
+      await send("add_folder", { path });
+    } catch (e) {
+      problem = String(e);
+    }
+    await reload();
+  }
+
+  async function removeFromList(paths: string[]) {
+    await send("hide_films", { paths });
+    await reload();
   }
 
   // moving a film away is only offered with Ctrl+Shift held, so the usual menu gives nothing away
@@ -80,6 +127,8 @@
     key: card.series ? card.key : card.videos[0].path,
     video: card.videos[0].path,
     title: card.title,
+    picture: films[card.series ? card.key : card.videos[0].path]?.picture,
+    about: films[card.series ? card.key : card.videos[0].path] ? about(films[card.series ? card.key : card.videos[0].path]!) : "",
     note: card.series ? t("{n} ตอน", { n: card.videos.length }) : "",
     progress: card.series ? card.progress.filter((p) => p >= 0.95).length / card.videos.length : card.progress[0],
     menu: (e: MouseEvent) =>
@@ -138,13 +187,6 @@
 </script>
 
 <div class={["library", { hidden }]}>
-  <header>
-    <span class="logo"><button title={t("กลับหน้าหลัก")} onclick={home}><span class="mark">{@html logo}</span><span>Vio<b>Play</b></span></button></span>
-    <button onclick={pickFolder}><Icon name="folder" size={18} />{t("เลือกโฟลเดอร์")}</button>
-    <button class="main-action" onclick={onOpenFile}><Icon name="film" size={18} />{t("เปิดไฟล์")}</button>
-    <button class="icon-only" title={t("สแกนใหม่")} aria-label={t("สแกนใหม่")} onclick={reload}><Icon name="refresh" size={20} /></button>
-    <button class="icon-only" title={t("ตั้งค่า")} aria-label={t("ตั้งค่า")} onclick={onSettings}><Icon name="gear" size={20} /></button>
-  </header>
   <nav>
     <div class="tabs">
       {#each chips(page.cards) as [name, value]}
@@ -169,14 +211,20 @@
         </div>
       {/if}
     </div>
+    <header>
+      <button onclick={addFolder}><Icon name="folder" size={18} />{t("เพิ่มโฟลเดอร์")}</button>
+      <button class="main-action" onclick={onOpenFile}><Icon name="film" size={18} />{t("เปิดไฟล์")}</button>
+      <button class="icon-only" title={t("สแกนใหม่")} aria-label={t("สแกนใหม่")} onclick={reload}><Icon name="refresh" size={20} /></button>
+      <button class="icon-only" title={t("ตั้งค่า")} aria-label={t("ตั้งค่า")} onclick={onSettings}><Icon name="gear" size={20} /></button>
+    </header>
   </nav>
   {#if page.error}<p class="problem">{t(page.error)}</p>{/if}
   {#if problem}<p class="problem">{t(problem)}</p>{/if}
+  {#if page.missing.length}<p class="problem">{t("ไม่พบโฟลเดอร์ {list} (ต่อไดรฟ์แล้วหรือยัง)", { list: page.missing.join(", ") })}</p>{/if}
 
   <div class="body">
     <main bind:this={scroller} class={{ hidden: series !== null }}>
-      {#if page.missing}<p class="empty">{t("ไม่พบโฟลเดอร์หลัก กด \"เลือกโฟลเดอร์\"")}</p>
-      {:else if page.folder && page.cards.length === 0}<p class="empty">{t("ยังไม่มีวิดีโอในโฟลเดอร์นี้")}</p>{/if}
+      {#if page.folders.length && page.cards.length === 0}<p class="empty">{t("ยังไม่มีวิดีโอในโฟลเดอร์ที่เลือกไว้")}</p>{/if}
       {#each sections(page.cards, filter) as section (section.title)}
         {#if section.title}<h2>{section.title}</h2>{/if}
         <Cards tiles={section.cards.map(tile)} {lengths} slide={section.title !== null} />
@@ -192,22 +240,29 @@
   {#if menu}
     <CardMenu target={menu} categories={page.categories} onClose={() => (menu = null)} onChanged={reload}
               onPutAway={() => menu && putAway(menu.key, menu.paths)}
+              onRemove={() => menu && removeFromList(menu.paths)}
+              onDelete={() => menu && (deleting = { paths: menu.paths, title: menu.title })}
+              onInfo={tmdb && menu.card && !menu.card.hidden ? () => menu?.card && (showing = {
+                card: menu.card.series ? menu.card.key : menu.card.videos[0].path, title: menu.title, series: menu.card.series }) : null}
               onSubtitle={() => menu && (subtitling = { path: menu.paths[0], title: menu.title })}
               onAiName={() => menu && inBatches("AI กำลังตั้งชื่อ", [{ key: menu.key, name: menu.fileTitle }], 1, "ai_name", { replace: true })} />
   {/if}
   {#if subtitling}<SubtitleDialog {...subtitling} onClose={() => (subtitling = null)} />{/if}
+  {#if showing}
+    <FilmDialog {...showing} film={films[showing.card] ?? null} onClose={() => (showing = null)}
+                onChosen={(film) => showing && (films[showing.card] = film)} />
+  {/if}
+  {#if deleting}
+    <DeleteDialog {...deleting} onClose={() => (deleting = null)}
+                  onDone={(failed) => { deleting = null; problem = failed; reload(); }} />
+  {/if}
 </div>
 
 <style>
   .library { position: fixed; inset: var(--top, 32px) 0 0; display: flex; flex-direction: column; padding: 0 32px; background: #12101f; color-scheme: dark; }
   /* hidden, not removed: the page stays where it was scrolled to */
   .hidden { visibility: hidden; }
-  header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 0; }
-  .logo { flex: 1; display: inline-flex; align-items: center; gap: 10px; font-size: 21px; font-weight: 700; letter-spacing: -0.01em; }
-  .logo b { color: #a48dff; }
-  header .logo button, header .logo button:hover { gap: 10px; height: auto; padding: 0; background: transparent; font-weight: inherit; letter-spacing: inherit; }
-  .mark { width: 30px; height: 30px; }
-  .mark :global(svg) { display: block; width: 100%; height: 100%; }
+  header { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
   button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 0; color: #fff; background: transparent; cursor: pointer; }
   button:disabled { opacity: 0.4; cursor: default; }
   header button, .manage > button, .stop { height: 34px; border-radius: 8px; padding: 0 14px; background: #26223f; }
@@ -216,7 +271,7 @@
   header button.main-action:hover { background: #8d70ff; }
   header button.icon-only { width: 34px; padding: 0; background: transparent; }
   header button.icon-only:hover { background: #26223f; }
-  nav { display: flex; align-items: center; gap: 10px; border-bottom: 1px solid #ffffff1a; }
+  nav { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding-top: 10px; border-bottom: 1px solid #ffffff1a; }
   .tabs { flex: 1; display: flex; flex-wrap: wrap; gap: 4px; }
   .tabs button { padding: 8px 12px 10px; border-bottom: 2px solid transparent; margin-bottom: -1px; color: #b9b6cc; }
   .tabs button:hover { color: #fff; }

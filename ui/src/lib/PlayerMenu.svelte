@@ -6,7 +6,7 @@
     { view: Snapshot; x: number; y: number; onClose: () => void; onPicture: () => void; onPlaylist: () => void;
       onOpen: () => void; onSettings: () => void; onHome: () => void } = $props();
 
-  interface Row { label: string; checked?: boolean; rows?: Row[]; pick?: () => void }
+  interface Row { label: string; key?: string; checked?: boolean; rows?: Row[]; pick?: () => void }
   let width = $state(0);
   let height = $state(0);
   // the list that is open beside the menu, level with its row
@@ -24,22 +24,22 @@
     list.map(([value, label]) => ({ label: t(label), checked: value === chosen, pick: act(command, { [key]: value }) }));
 
   const rows = $derived<Row[]>([
-    { label: t(view.state === "playing" ? "หยุดชั่วคราว" : "เล่น"), pick: act("toggle") },
-    { label: t("เต็มจอ"), checked: view.fullscreen, pick: act("toggle_fullscreen") },
-    { label: t("ปิดเสียง"), checked: view.muted, pick: act("toggle_mute") },
-    { label: t("ตอนถัดไป"), pick: act("step", { offset: 1 }) },
-    { label: t("ตอนก่อนหน้า"), pick: act("step", { offset: -1 }) },
-    { label: t("แทร็กเสียง"), rows: view.audio.map((track) => ({ label: t(track.label), checked: track.id === view.audio_id, pick: act("select_audio", { id: track.id }) })) },
-    { label: t("คำบรรยาย"), rows: [{ id: -1, label: t("ปิดซับ") }, ...view.subtitles].map((track) => ({ label: t(track.label), checked: track.id === view.subtitle_id, pick: act("select_subtitle", { id: track.id }) })) },
-    { label: t("ความเร็ว"), rows: rates.map((r) => ({ label: `${r}×`, checked: r === view.rate, pick: act("set_rate", { rate: r }) })) },
-    { label: t("อัตราส่วนภาพ"), rows: choices("set_aspect", "aspect", aspects, view.aspect) },
+    { label: t(view.state === "playing" ? "หยุดชั่วคราว" : "เล่น"), pick: act("toggle"), key: "Space" },
+    { label: t("เต็มจอ"), checked: view.fullscreen, pick: act("toggle_fullscreen"), key: "Enter" },
+    { label: t("ปิดเสียง"), checked: view.muted, pick: act("toggle_mute"), key: "M" },
+    { label: t("ตอนถัดไป"), pick: act("step", { offset: 1 }), key: "PageDown" },
+    { label: t("ตอนก่อนหน้า"), pick: act("step", { offset: -1 }), key: "PageUp" },
+    { label: t("แทร็กเสียง"), key: "A", rows: view.audio.map((track) => ({ label: t(track.label), checked: track.id === view.audio_id, pick: act("select_audio", { id: track.id }) })) },
+    { label: t("คำบรรยาย"), key: "S", rows: [{ id: -1, label: t("ปิดซับ") }, ...view.subtitles].map((track) => ({ label: t(track.label), checked: track.id === view.subtitle_id, pick: act("select_subtitle", { id: track.id }) })) },
+    { label: t("ความเร็ว"), key: "[ ]", rows: rates.map((r) => ({ label: `${r}×`, checked: r === view.rate, pick: act("set_rate", { rate: r }) })) },
+    { label: t("อัตราส่วนภาพ"), key: "V", rows: choices("set_aspect", "aspect", aspects, view.aspect) },
     { label: t("โหมดภาพ"), rows: choices("set_picture_mode", "mode", pictureModes, view.picture_mode) },
     { label: t("โหมดเสียง"), rows: choices("set_audio_mode", "mode", audioModes, view.audio_mode) },
-    { label: t("ปรับภาพและเสียง…"), pick: onPicture },
-    { label: t("รายการเล่น"), checked: view.playlist_open, pick: onPlaylist },
-    { label: t("เปิดไฟล์"), pick: onOpen },
-    { label: t("ตั้งค่า"), pick: onSettings },
-    { label: t("กลับหน้าหลัก"), pick: onHome },
+    { label: t("ปรับภาพและเสียง…"), pick: onPicture, key: "P" },
+    { label: t("รายการเล่น"), checked: view.playlist_open, pick: onPlaylist, key: "L" },
+    { label: t("เปิดไฟล์"), pick: onOpen, key: "Ctrl+O" },
+    { label: t("ตั้งค่า"), pick: onSettings, key: "Ctrl+," },
+    { label: t("กลับหน้าหลัก"), pick: onHome, key: view.fullscreen ? undefined : "Esc" },
   ]);
   const sub = $derived(rows.find((r) => r.label === open?.label)?.rows);
 
@@ -53,7 +53,7 @@
 </script>
 
 {#snippet line(row: Row)}
-  <span class="check">{row.checked ? "✓" : ""}</span><span class="label">{row.label}</span>{#if row.rows}<span>›</span>{/if}
+  <span class="check">{row.checked ? "✓" : ""}</span><span class="label">{row.label}</span>{#if row.key}<span class="key">{row.key}</span>{/if}<span class="arrow">{row.rows ? "›" : ""}</span>
 {/snippet}
 
 <div class="shade" role="presentation" onpointerdown={onClose} oncontextmenu={(e) => { e.preventDefault(); onClose(); }}></div>
@@ -73,8 +73,8 @@
 {/if}
 
 <style>
-  .shade { position: fixed; inset: 0; }
-  .menu { position: fixed; box-sizing: border-box; width: 232px; max-height: calc(100vh - 8px); overflow-y: auto; padding: 6px; border-radius: 14px;
+  .shade { position: fixed; z-index: 3; inset: 0; }
+  .menu { position: fixed; z-index: 3; box-sizing: border-box; width: 260px; max-height: calc(100vh - 8px); overflow-y: auto; padding: 6px; border-radius: 14px;
           background: rgba(20, 18, 40, 0.97); color-scheme: dark; box-shadow: 0 8px 24px #0008; }
   button { display: flex; width: 100%; gap: 6px; padding: 4px 8px; border: 0; border-radius: 8px; color: #fff; background: transparent;
            text-align: left; cursor: pointer; }
@@ -82,5 +82,8 @@
   button:hover, button.opened { background: rgba(124, 92, 255, 0.45); }
   .check { width: 14px; flex: none; }
   .label { flex: 1; overflow-wrap: anywhere; }
+  .key { align-self: center; font-size: 12px; opacity: 0.55; white-space: nowrap; }
+  /* kept even when empty, so the keys line up */
+  .arrow { width: 8px; flex: none; text-align: right; }
   p { margin: 4px 8px; opacity: 0.7; }
 </style>

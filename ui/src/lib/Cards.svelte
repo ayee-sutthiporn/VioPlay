@@ -4,7 +4,7 @@
   import Icon from "./Icon.svelte";
   import Thumb from "./Thumb.svelte";
 
-  export interface Tile { key: string; video: string; title: string; note: string; progress: number; pick: () => void; menu: (e: MouseEvent) => void }
+  export interface Tile { key: string; video: string; title: string; note: string; progress: number; picture?: string | null; about?: string; pick: () => void; menu: (e: MouseEvent) => void }
   let { tiles, lengths, slide }: { tiles: Tile[]; lengths: Record<string, number | null>; slide: boolean } = $props();
   let row: HTMLElement;
   const move = (direction: number) => row.scrollBy({ left: direction * Math.max(row.clientWidth - 120, 120), behavior: "smooth" });
@@ -17,11 +17,12 @@
               oncontextmenu={(e) => { e.preventDefault(); tile.menu(e); }}>
         <span class="picture">
           <span class="play"><Icon name="play" size={34} /></span>
-          <Thumb path={tile.video} />
+          {#if tile.picture}<img class="thumb" src={tile.picture} alt="" />{:else}<Thumb path={tile.video} />{/if}
           <span class="note">{tile.note || (lengths[tile.key] ? clock(lengths[tile.key]!) : "")}</span>
           {#if tile.progress > 0}<span class="progress" style:width="{tile.progress * 100}%"></span>{/if}
         </span>
         <span class="title">{tile.title}</span>
+        {#if tile.about}<span class="about">{tile.about}</span>{/if}
       </button>
     {/each}
   </div>
@@ -47,6 +48,8 @@
   .note:empty { display: none; }
   .progress { position: absolute; left: 0; bottom: 0; height: 4px; background: #7c5cff; }
   .title { display: block; margin-top: 8px; font-size: 13px; font-weight: 500; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  img.thumb { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .about { display: block; font-size: 12px; opacity: 0.65; }
   .arrow { position: absolute; top: 45%; width: 36px; height: 36px; border: 1px solid #fff4; border-radius: 18px; color: #fff;
            background: #101018d0; display: grid; place-items: center; padding: 0; cursor: pointer; opacity: 0; }
   .block:hover .arrow { opacity: 1; }

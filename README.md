@@ -31,17 +31,24 @@ A video player and film library for Windows, built with Rust, Tauri 2, Svelte 5 
 
 ### Library
 
-The main page shows the videos in one folder and its sub-folders as cards. Browsing never changes, moves or deletes a file.
+The main page shows the videos of the folders you choose, and their sub-folders, as cards. They can be on several drives; one that is not plugged in is skipped with a note. Browsing never changes, moves or deletes a file.
 
 - A sub-folder with two or more clips becomes a series, ordered by `S01E02`, `1x02`, `EP02` or `ตอนที่ 2`
 - A first-level folder named like `02_Anime` puts its content in the category `Anime`
 - Categories can also be defined in `categories.json`; the first matching rule wins
 - Right-click a card to rename it or change its category (inside the app only)
+- Right-click to remove a film from the list (the file stays; Settings › General restores it), or to delete it: the video and its subtitles go to the Recycle Bin after you have seen the list. Drives without a Recycle Bin are refused
 - Optional sorting and naming by a local AI through [Ollama](https://ollama.com); only file names are sent to it
 
 ```json
 { "categories": [ { "name": "Cartoons", "match": ["02_Anime"], "hidden": false } ] }
 ```
+
+### Film information (TMDB, optional)
+
+Turn it on under Settings › General to see posters, year, score and summary. **The titles and years of the films on the main page are then sent to [TMDB](https://www.themoviedb.org).** Films in the secret room and in hidden categories are never sent. A wrong match can be replaced or removed from the card's **Film information**. A build without its own key asks for yours.
+
+This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 ### Languages
 
@@ -97,6 +104,7 @@ They work with both the English and the Thai keyboard layout.
 | `J` / `K` | Audio 100 ms earlier / later |
 | `[` / `]` / `\` | Speed down / up / normal |
 | `V` | Next aspect ratio |
+| `PageUp` / `PageDown` | Previous / next episode |
 | `P` / `L` | Picture and sound / playlist |
 | `Ctrl` + `O` | Open a file |
 | `Ctrl` + `,` | Settings; `Ctrl` + `1` to `7` opens one section |
@@ -106,7 +114,7 @@ Drag the title bar or the picture to move the window; click the logo to go back 
 
 ## Data
 
-Everything the app remembers is in `%APPDATA%\VioPlay`: settings, playback history, categories, names given in the app, AI subtitles and a cache that can be deleted. Uninstalling leaves this folder and the secret room as they are.
+Everything the app remembers is in `%APPDATA%\VioPlay`: settings, playback history, categories, names given in the app, films removed from the list, AI subtitles and a cache that can be deleted. Uninstalling leaves this folder and the secret room as they are.
 
 ## Building from source
 
@@ -115,6 +123,8 @@ Requirements:
 - Rust (GNU toolchain with MinGW-w64, or MSVC) and Node.js
 - libVLC 3 (64-bit) in `vendor/libvlc`: `libvlc.dll`, `libvlccore.dll` and `plugins/`, for example from the [VideoLAN.LibVLC.Windows](https://www.nuget.org/packages/VideoLAN.LibVLC.Windows) NuGet package. (`scripts/fetch-libvlc.ps1` copies it from a local project of the author and will not work elsewhere)
 - `ffmpeg` on `PATH`, used by the tests and as a fallback for thumbnails
+
+To build in a TMDB key, put it in `%USERPROFILE%\.vioplay\tmdb.key` before building. It ends up inside the program; it is never part of this repository.
 
 ```powershell
 cd ui; npm install; npm run build; cd ..

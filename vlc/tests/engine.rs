@@ -120,7 +120,7 @@ fn takes_the_viewer_options_and_reports_chapters() {
     assert_eq!(engine.chapters(), [0, 5_000, 10_000]);
     engine.set_delays(500, -500);
     engine.set_aspect("4:3");
-    engine.set_adjust([0.8, 1.0, 1.0, 1.0]); // switched on under a running picture
+    assert!(engine.set_adjust([0.8, 1.0, 1.0, 1.0])); // a running picture has to be opened again for it
     let before = engine.status().time_ms;
     wait(|| engine.status().state == State::Playing && engine.status().time_ms > before + 500);
     engine.set_equalizer(None);

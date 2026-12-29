@@ -47,7 +47,7 @@
 </aside>
 
 <style>
-  aside { position: fixed; top: var(--top, 32px); right: 0; display: flex; background: rgba(20, 18, 40, 0.9); }
+  aside { position: fixed; z-index: 2; top: var(--top, 32px); right: 0; display: flex; background: rgba(20, 18, 40, 0.9); }
   .grip { width: 6px; cursor: ew-resize; }
   .list { flex: 1; overflow-y: auto; padding: 10px 8px; color-scheme: dark; }
   button { display: flex; width: 100%; gap: 8px; padding: 8px; border: 0; border-radius: 10px; color: #fff;

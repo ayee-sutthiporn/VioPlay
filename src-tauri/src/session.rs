@@ -294,6 +294,7 @@ pub fn set_settings(window: WebviewWindow, session: State<Session>, mut settings
     let (folder, video) = (session.libvlc.clone(), video_window(&window));
     session.send(move |player, now| {
         settings.main_folder = player.settings.main_folder.clone();
+        settings.folders = player.settings.folders.clone();
         let before = player.settings.engine_options(player.prefs.hdr_to_sdr);
         player.settings = settings;
         let after = player.settings.engine_options(player.prefs.hdr_to_sdr);

@@ -27,7 +27,8 @@ pub trait Engine {
     fn set_delays(&mut self, subtitle_ms: i64, audio_ms: i64);
     /// One of `picture::ASPECTS`.
     fn set_aspect(&mut self, aspect: &str);
-    fn set_adjust(&mut self, adjust: [f32; 4]);
+    /// True when the film now open cannot show this as it is, and has to be opened again.
+    fn set_adjust(&mut self, adjust: [f32; 4]) -> bool;
     fn set_equalizer(&mut self, preset: Option<(f32, [f32; 10])>);
     /// Where each chapter starts, in ms.
     fn chapters(&mut self) -> Vec<i64>;
@@ -84,6 +85,8 @@ pub struct Player<E: Engine> {
     pub subtitle_store: Option<PathBuf>,
     /// The last subtitle handed over was one of those.
     ai_last: bool,
+    /// The film was reopened while paused: hold it again once it runs.
+    pause_again: bool,
 }
 
 impl<E: Engine> Player<E> {
@@ -92,7 +95,7 @@ impl<E: Engine> Player<E> {
         Player {
             engine, settings, prefs, history, files: Vec::new(), current: None, chosen_from: (0, 0),
             audio_id: None, subtitle_id: -1, ended: false, saved_at: 0, delays: (0, 0), added: false,
-            subtitle_store: None, ai_last: false,
+            subtitle_store: None, ai_last: false, pause_again: false,
         }
     }
 
@@ -108,6 +111,7 @@ impl<E: Engine> Player<E> {
 
     fn load(&mut self, path: &Path, start: i64) {
         self.added = false;
+        self.pause_again = false;
         self.chosen_from = (0, 0);
         self.audio_id = None;
         self.subtitle_id = -1;
@@ -159,14 +163,25 @@ impl<E: Engine> Player<E> {
         if let Some(adjust) = picture::picture_preset(mode) {
             self.prefs.picture_mode = mode.into();
             self.prefs.adjust = adjust;
-            self.engine.set_adjust(adjust);
+            self.show_adjust();
         }
     }
 
     pub fn set_adjust(&mut self, adjust: [f32; 4]) {
         self.prefs.picture_mode = "custom".into();
         self.prefs.adjust = picture::clamp_adjust(adjust);
-        self.engine.set_adjust(self.prefs.adjust);
+        self.show_adjust();
+    }
+
+    fn show_adjust(&mut self) {
+        if !self.engine.set_adjust(self.prefs.adjust) {
+            return;
+        }
+        if let Some(path) = self.current.clone() {
+            let status = self.engine.status();
+            self.load(&path, status.time_ms);
+            self.pause_again = status.state == State::Paused;
+        }
     }
 
     pub fn set_audio_mode(&mut self, mode: &str) {
@@ -329,6 +344,9 @@ impl<E: Engine> Player<E> {
         let status = self.engine.status();
         if status.state == State::Playing {
             self.apply_tracks();
+            if std::mem::take(&mut self.pause_again) {
+                self.engine.set_paused(true);
+            }
         }
 
         let mut save = false;
@@ -386,14 +404,14 @@ mod tests {
     use std::fs;
 
     #[derive(Default)]
-    struct Fake { calls: Vec<String>, state: Option<State>, time: i64, length: i64, audio: Vec<Track>, subs: Vec<Track> }
+    struct Fake { calls: Vec<String>, state: Option<State>, time: i64, length: i64, audio: Vec<Track>, subs: Vec<Track>, reopen: bool }
 
     impl Engine for Fake {
         fn open(&mut self, path: &Path, start_ms: i64, _: &[PathBuf]) {
             self.calls.push(format!("open {} {start_ms}", path.file_name().unwrap().to_string_lossy()));
             self.state = Some(State::Playing);
         }
-        fn set_paused(&mut self, p: bool) { self.state = Some(if p { State::Paused } else { State::Playing }); }
+        fn set_paused(&mut self, p: bool) { self.calls.push(format!("paused {p}")); self.state = Some(if p { State::Paused } else { State::Playing }); }
         fn stop(&mut self) { self.calls.push("stop".into()); }
         fn seek(&mut self, ms: i64) { self.calls.push(format!("seek {ms}")); self.time = ms; }
         fn set_volume(&mut self, v: u8, m: bool) { self.calls.push(format!("volume {v} {m}")); }
@@ -404,7 +422,7 @@ mod tests {
         fn set_subtitle(&mut self, id: i32) { self.calls.push(format!("subtitle {id}")); }
         fn set_delays(&mut self, s: i64, a: i64) { self.calls.push(format!("delays {s} {a}")); }
         fn set_aspect(&mut self, a: &str) { self.calls.push(format!("aspect {a}")); }
-        fn set_adjust(&mut self, a: [f32; 4]) { self.calls.push(format!("adjust {a:?}")); }
+        fn set_adjust(&mut self, a: [f32; 4]) -> bool { self.calls.push(format!("adjust {a:?}")); self.reopen }
         fn set_equalizer(&mut self, e: Option<(f32, [f32; 10])>) { self.calls.push(format!("equalizer {}", e.map_or(0.0, |e| e.0))); }
         fn chapters(&mut self) -> Vec<i64> { Vec::new() }
         fn add_subtitle(&mut self, file: &Path) { self.calls.push(format!("add {}", file.file_name().unwrap().to_string_lossy())); }
@@ -512,6 +530,25 @@ mod tests {
         p.engine.state = Some(State::Ended);
         p.tick(3_000);
         assert_eq!(p.current(), Some(a.as_path()));
+    }
+
+    #[test]
+    fn an_adjustment_the_running_film_cannot_show_reopens_it_where_it_was() {
+        let (_dir, a, _) = folder();
+        let mut p = player();
+        p.open(&a, 0);
+        p.engine.time = 40_000;
+        p.engine.reopen = true;
+        p.engine.calls.clear();
+        p.set_picture_mode("bright");
+        assert!(p.engine.calls.contains(&"open E1.mp4 40000".to_string()), "{:?}", p.engine.calls);
+
+        // a paused film stays paused
+        p.engine.state = Some(State::Paused);
+        p.engine.calls.clear();
+        p.set_adjust([1.2, 1.0, 1.0, 1.0]);
+        p.tick(100);
+        assert!(p.engine.calls.contains(&"paused true".to_string()), "{:?}", p.engine.calls);
     }
 
     #[test]

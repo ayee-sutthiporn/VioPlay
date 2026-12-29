@@ -12,6 +12,7 @@ export function action(code: string, ctrl: boolean, step: number): Action {
     KeyJ: ["delay_audio", { ms: -100 }], KeyK: ["delay_audio", { ms: 100 }],
     ArrowUp: ["volume_by", { step: 5 }], ArrowDown: ["volume_by", { step: -5 }],
     KeyA: ["cycle_audio", {}], KeyS: ["cycle_subtitle", {}], Escape: ["escape", {}],
+    PageDown: ["step", { offset: 1 }], PageUp: ["step", { offset: -1 }],
     KeyL: ["playlist", {}], KeyP: ["picture", {}], KeyV: ["cycle_aspect", {}],
     BracketLeft: ["rate_by", { step: -1 }], BracketRight: ["rate_by", { step: 1 }], Backslash: ["set_rate", { rate: 1 }],
   };
@@ -33,7 +34,7 @@ export function settingsKey(code: string, ctrl: boolean): "open" | number | null
 export const shortcuts: [string, [string, string][]][] = [
   ["ขณะดู", [
     ["Space", "เล่น / หยุด"], ["Enter · F", "เต็มจอ"], ["← →", "ข้ามถอยหลัง / ไปหน้า (กด Ctrl ค้าง = 1 นาที)"],
-    ["↑ ↓", "ระดับเสียง"], ["M", "ปิดเสียง"], ["Home", "กลับไปต้นเรื่อง"], ["A", "เปลี่ยนเสียง"], ["S", "เปลี่ยนซับ"],
+    ["↑ ↓", "ระดับเสียง"], ["M", "ปิดเสียง"], ["PageUp · PageDown", "ตอนก่อนหน้า / ถัดไป"], ["Home", "กลับไปต้นเรื่อง"], ["A", "เปลี่ยนเสียง"], ["S", "เปลี่ยนซับ"],
     ["G  H", "ซับเร็วขึ้น / ช้าลง"], ["J  K", "เสียงเร็วขึ้น / ช้าลง"], ["[  ]  \\", "ความเร็ว ช้าลง / เร็วขึ้น / ปกติ"],
     ["V", "อัตราส่วนภาพ"], ["P", "ปรับภาพและเสียง"], ["L", "รายการเล่น"], ["Esc", "ออกจากเต็มจอ / กลับหน้าหลัก"],
   ]],

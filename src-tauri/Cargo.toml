@@ -12,9 +12,9 @@ tauri-plugin-dialog = "2"
 tauri-plugin-single-instance = "2"
 base64 = "0.22"
 serde_json = "1"
-ureq = { version = "2", default-features = false }
+ureq = { version = "2", default-features = false, features = ["tls"] }
 serde = { version = "1", features = ["derive"] }
 vioplay-core = { path = "../core" }
 vioplay-vlc = { path = "../vlc" }
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_Storage_FileSystem"] }
 tauri-plugin-updater = "2"

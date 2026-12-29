@@ -43,7 +43,7 @@
 </div>
 
 <style>
-  .panel { position: fixed; top: var(--top, 32px); right: 0; bottom: 0; width: 300px; overflow-y: auto; padding: 14px 16px; color-scheme: dark;
+  .panel { position: fixed; z-index: 2; top: var(--top, 32px); right: 0; bottom: 0; width: 300px; overflow-y: auto; padding: 14px 16px; color-scheme: dark;
            background: rgba(20, 18, 40, 0.96); }
   header { display: flex; justify-content: space-between; align-items: center; }
   h3 { margin: 12px 0 6px; font-size: 13px; font-weight: 600; opacity: 0.8; }

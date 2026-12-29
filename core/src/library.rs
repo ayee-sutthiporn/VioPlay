@@ -3,7 +3,7 @@
 use crate::{catalog::Catalog, categories::{self, Rule}, playlist, secret, stow, title::sort_key};
 use regex::Regex;
 use serde::Serialize;
-use std::{collections::BTreeMap, fs, path::{Path, PathBuf}, sync::LazyLock};
+use std::{collections::{BTreeMap, HashMap}, fs, path::{Path, PathBuf}, sync::LazyLock};
 
 #[derive(Clone, Serialize)]
 pub struct Video { pub path: String, pub title: String }
@@ -25,8 +25,43 @@ static NUMBERED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d+_(.+)$").ex
 static QUALITY_OR_SEASON: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)^(\d{3,4}p|4k|8k|uhd|hd|season ?\d+|s\d+)$").expect("pattern"));
 
+/// The cards of several folders as one list.
+pub fn gather(found: &[(PathBuf, Vec<PathBuf>)], rules: &[Rule], catalog: &Catalog) -> Vec<Card> {
+    let mut cards: Vec<Card> = found.iter().flat_map(|(root, files)| group(root, files, rules, catalog)).collect();
+    arrange(&mut cards, rules);
+    cards
+}
+
+/// Categories in the file's order then by name, the uncategorized last; series before single films.
+fn arrange(cards: &mut [Card], rules: &[Rule]) {
+    // two drives may spell one category differently: it is still one, spelled as in the folder chosen first
+    let mut spelled: HashMap<String, String> = HashMap::new();
+    for card in cards.iter_mut() {
+        if let Some(name) = &mut card.category {
+            *name = spelled.entry(name.to_lowercase()).or_insert_with(|| name.clone()).clone();
+        }
+    }
+    cards.sort_by_cached_key(|c| {
+        let rank = c.category.as_ref().and_then(|n| rules.iter().position(|r| r.name.eq_ignore_ascii_case(n))).unwrap_or(rules.len());
+        (c.category.is_none(), rank, c.category.as_deref().map(sort_key), !c.series, sort_key(&c.title))
+    });
+}
+
 pub fn scan(root: &Path) -> Option<Vec<PathBuf>> {
     files(root, playlist::is_video)
+}
+
+/// Windows keeps deleted films and its own things in these, on every drive.
+fn skipped(folder: &Path) -> bool {
+    let name = name(folder);
+    name.eq_ignore_ascii_case("$RECYCLE.BIN") || name.eq_ignore_ascii_case("System Volume Information")
+}
+
+/// The films put away in several folders, as one list.
+pub fn put_away_in(roots: &[PathBuf]) -> Vec<Card> {
+    let mut cards: Vec<Card> = roots.iter().flat_map(|root| put_away(root)).collect();
+    arrange(&mut cards, &[]);
+    cards
 }
 
 /// The cards of the films put away: by folder like the main page, with no names or categories of the app's.
@@ -64,7 +99,9 @@ fn files(root: &Path, wanted: fn(&Path) -> bool) -> Option<Vec<PathBuf>> {
         for entry in entries.flatten() {
             let Ok(kind) = entry.file_type() else { continue };
             if kind.is_dir() {
-                folders.push(entry.path());
+                if !skipped(&entry.path()) {
+                    folders.push(entry.path());
+                }
             } else if kind.is_file() && wanted(&entry.path()) {
                 videos.push(entry.path());
             }
@@ -154,11 +191,7 @@ pub fn group(root: &Path, files: &[PathBuf], rules: &[Rule], catalog: &Catalog) 
         }
     }
 
-    // categories in the file's order then by name, the uncategorized last; series before single films
-    cards.sort_by_cached_key(|c| {
-        let rank = c.category.as_ref().and_then(|n| rules.iter().position(|r| r.name.eq_ignore_ascii_case(n))).unwrap_or(rules.len());
-        (c.category.is_none(), rank, c.category.as_deref().map(sort_key), !c.series, sort_key(&c.title))
-    });
+    arrange(&mut cards, rules);
     cards
 }
 
@@ -169,6 +202,28 @@ mod tests {
 
     fn files(names: &[&str]) -> Vec<PathBuf> {
         names.iter().map(|n| Path::new(r"C:\films").join(n)).collect()
+    }
+
+    #[test]
+    fn films_of_several_folders_share_one_list_and_one_set_of_categories() {
+        let one = |root: &str, names: &[&str]| (PathBuf::from(root), names.iter().map(|n| Path::new(root).join(n)).collect());
+        let cards = gather(&[
+            one(r"D:\a", &[r"01_Anime\Zed.mp4", "solo.mp4"]),
+            one(r"E:\b", &[r"01_anime\Alpha.mp4", r"Show\s1.mp4", r"Show\s2.mp4"]),
+        ], &[], &Catalog::default());
+        let titles: Vec<(&str, Option<&str>)> = cards.iter().map(|c| (c.title.as_str(), c.category.as_deref())).collect();
+        assert_eq!(titles, [("Alpha", Some("Anime")), ("Zed", Some("Anime")), ("Show", None), ("solo", None)]);
+    }
+
+    #[test]
+    fn what_is_in_the_recycle_bin_is_not_a_film() {
+        let dir = tempfile::tempdir().unwrap();
+        for file in [r"kept.mp4", r"$RECYCLE.BIN\S-1\$R1.mp4", r"System Volume Information\x.mp4"] {
+            let path = dir.path().join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"x").unwrap();
+        }
+        assert_eq!(scan(dir.path()).unwrap(), [dir.path().join("kept.mp4")]);
     }
 
     #[test]

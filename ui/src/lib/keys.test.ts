@@ -23,6 +23,8 @@ test("Enter fills the screen, and other settings have their keys", () => {
   expect(action("Enter", false, 5)).toEqual(["toggle_fullscreen", {}]);
   expect(action("NumpadEnter", false, 5)).toEqual(["toggle_fullscreen", {}]);
   expect(action("KeyL", false, 5)).toEqual(["playlist", {}]);
+  expect(action("PageDown", false, 5)).toEqual(["step", { offset: 1 }]);
+  expect(action("PageUp", false, 5)).toEqual(["step", { offset: -1 }]);
   expect(action("KeyP", false, 5)).toEqual(["picture", {}]);
   expect(action("KeyV", false, 5)).toEqual(["cycle_aspect", {}]);
   expect(action("BracketLeft", false, 5)).toEqual(["rate_by", { step: -1 }]);

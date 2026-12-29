@@ -5,6 +5,7 @@
   import { send, type Settings } from "./api";
   import { checkUpdate, installUpdate, update } from "./update.svelte";
   import { sectionNames, shortcuts } from "./keys";
+  import FolderSettings from "./FolderSettings.svelte";
 
   let { settings, section = $bindable(0), onClose }:
     { settings: Settings; section?: number; onClose: (saved: Settings | null) => void } = $props();
@@ -16,6 +17,8 @@
     subtitle: settings.subtitle_languages.join(", "),
     resume: settings.auto_resume,
     next: settings.auto_next,
+    tmdb: settings.tmdb_enabled,
+    tmdbKey: settings.tmdb_key,
     volume: settings.max_volume,
     decoding: settings.hardware_decoding,
     font: settings.subtitle_font,
@@ -53,9 +56,11 @@
   let devices = $state<{ id: string; name: string }[]>([]);
   let associated = $state(false);
   let version = $state("");
+  let builtIn = $state(true);
   let associatedBefore = false;
   onMount(() => {
     send("app_version").then((v) => (version = v as string));
+    send("tmdb_built_in").then((has) => (builtIn = has as boolean));
     send("audio_devices").then((found) => (devices = found as typeof devices));
     send("association_state").then((on) => (associated = associatedBefore = on as boolean));
   });
@@ -71,6 +76,8 @@
       subtitle_languages: languages(draft.subtitle),
       auto_resume: draft.resume,
       auto_next: draft.next,
+      tmdb_enabled: draft.tmdb,
+      tmdb_key: draft.tmdbKey.trim(),
       max_volume: within(draft.volume, 100, 200, 100),
       hardware_decoding: draft.decoding,
       subtitle_font: draft.font.trim() || "Leelawadee UI",
@@ -126,6 +133,14 @@
       <label class="check"><input type="checkbox" bind:checked={draft.next} />{t("เล่นตอนถัดไปอัตโนมัติ")}</label>
       <label class="check"><input type="checkbox" bind:checked={associated} />{t("ใช้ VioPlay เปิดไฟล์วิดีโอ (mp4, mkv, avi, mov)")}</label>
       <p class="hint">{t("หลังบันทึก เลือก VioPlay ใน ตั้งค่า Windows › แอป › แอปเริ่มต้น")}</p>
+      <h3>{t("ข้อมูลหนังจาก TMDB")}</h3>
+      <label class="check"><input type="checkbox" bind:checked={draft.tmdb} />{t("แสดงโปสเตอร์ เรื่องย่อ และคะแนน")}</label>
+      <p class="hint">{t("เมื่อเปิด ชื่อและปีของหนังในหน้าหลักจะถูกส่งไปที่ themoviedb.org ไม่ส่งหนังในห้องลับหรือหมวดที่ซ่อน")}</p>
+      {#if draft.tmdb}
+        <label>{builtIn ? t("คีย์ TMDB ของคุณ (เว้นว่าง = ใช้ของแอป)") : t("คีย์ TMDB ของคุณ (แอปรุ่นนี้ไม่มีคีย์มาด้วย)")}
+          <input type="text" autocomplete="off" spellcheck="false" bind:value={draft.tmdbKey} /></label>
+      {/if}
+      <FolderSettings />
     {:else if tab === "วิดีโอ"}
       <label>{t("ถอดรหัสวิดีโอด้วยการ์ดจอ")}<select bind:value={draft.decoding}>
         <option value="auto">{t("อัตโนมัติ")}</option><option value="on">{t("เปิด")}</option><option value="off">{t("ปิด")}</option>
@@ -179,6 +194,8 @@
       {/each}
     {:else}
       <h3>{t("VioPlay เวอร์ชัน {version}", { version })}</h3>
+      <!-- TMDB asks for these words as they are -->
+      <p class="hint">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
       {#if update.percent !== null}
         <p>{t("กำลังดาวน์โหลดเวอร์ชัน {version} … {n}%", { version: update.version ?? "", n: update.percent })}</p>
       {:else}

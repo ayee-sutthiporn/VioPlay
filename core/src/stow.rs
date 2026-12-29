@@ -48,9 +48,14 @@ fn real(root: &Path, film: &Path) -> Option<PathBuf> {
     Some(shown)
 }
 
+/// The folder whose hidden one holds the film: not always `root`, when the viewer chose a folder above it since.
+fn home<'a>(root: &'a Path, film: &'a Path) -> &'a Path {
+    film.ancestors().find(|a| a.file_name().is_some_and(|n| n == FOLDER)).and_then(Path::parent).unwrap_or(root)
+}
+
 /// The place the film would have had if it had never been moved into the hidden folder.
 pub fn original(root: &Path, film: &Path) -> PathBuf {
-    real(root, film).unwrap_or_else(|| film.to_path_buf())
+    real(home(root, film), film).unwrap_or_else(|| film.to_path_buf())
 }
 
 /// The numbered folder that stands for `place`, a folder relative to the main one; made if need be.
@@ -98,7 +103,7 @@ pub fn into(root: &Path, film: &Path, lock: &secret::Lock) -> io::Result<PathBuf
     let _turn = changing();
     let vault = root.join(FOLDER);
     let Ok(rest) = film.strip_prefix(root) else { return Ok(film.to_path_buf()) };
-    if film.starts_with(&vault) {
+    if film.components().any(|c| c.as_os_str() == FOLDER) {
         return Ok(film.to_path_buf());
     }
     if !vault.is_dir() {
@@ -115,6 +120,7 @@ pub fn into(root: &Path, film: &Path, lock: &secret::Lock) -> io::Result<PathBuf
 /// Moves it back to where it was, still put away. Needs the room open.
 pub fn out(root: &Path, film: &Path) -> io::Result<PathBuf> {
     let _turn = changing();
+    let root = home(root, film);
     let vault = root.join(FOLDER);
     if !film.starts_with(&vault) {
         return Ok(film.to_path_buf());
@@ -314,6 +320,22 @@ mod tests {
         assert_eq!(names(&season).len(), 3);
         assert!(names(&root.join(FOLDER)).is_empty(), "emptied folders go away");
         assert_eq!(out(root, &first).unwrap(), first, "not in there");
+    }
+
+    #[test]
+    fn a_film_stays_findable_when_a_folder_above_its_own_is_chosen_instead() {
+        let _turn = open();
+        let dir = tempfile::tempdir().unwrap();
+        let (drive, root) = (dir.path(), dir.path().join("Films"));
+        fs::create_dir_all(root.join("Show")).unwrap();
+        fs::write(root.join(r"Show\a.mp4"), "x").unwrap();
+        let lock = lock();
+        let film = secret::hide(&root.join(r"Show\a.mp4"), None, &lock).unwrap();
+        let stowed = into(&root, &film, &lock).unwrap();
+
+        assert_eq!(into(drive, &stowed, &lock).unwrap(), stowed, "not moved from one hidden folder to another");
+        assert_eq!(original(drive, &stowed), film);
+        assert_eq!(out(drive, &stowed).unwrap(), film);
     }
 
     #[test]

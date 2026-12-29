@@ -4,8 +4,8 @@
 
   export interface Target { key: string; title: string; named: boolean; fileTitle: string; card: Card | null; paths: string[]; offer: boolean; x: number; y: number }
   // `card` is null for an episode inside a series: those can only be renamed
-  let { target, categories, onClose, onChanged, onAiName, onPutAway, onSubtitle }:
-    { target: Target; categories: string[]; onClose: () => void; onChanged: () => void; onAiName: () => void; onPutAway: () => void; onSubtitle: () => void } = $props();
+  let { target, categories, onClose, onChanged, onAiName, onPutAway, onSubtitle, onRemove, onDelete, onInfo }:
+    { target: Target; categories: string[]; onClose: () => void; onChanged: () => void; onAiName: () => void; onPutAway: () => void; onSubtitle: () => void; onRemove: () => void; onDelete: () => void; onInfo: (() => void) | null } = $props();
 
   let step = $state<"menu" | "move" | "rename" | "category">("menu");
   let typed = $state("");
@@ -45,6 +45,7 @@
   <div class="box menu" role="menu" bind:offsetHeight={height} style:left="{Math.min(target.x, window.innerWidth - 236)}px"
        style:top="{Math.max(4, Math.min(target.y, window.innerHeight - height - 4))}px">
     {#if step === "menu"}
+      {#if onInfo}<button onclick={() => { onInfo?.(); onClose(); }}>{t("ข้อมูลหนัง")}</button>{/if}
       <button onclick={() => ask("rename")}>{t("เปลี่ยนชื่อ")}</button>
       {#if target.card}<button onclick={() => { onAiName(); onClose(); }}>{t("ให้ AI ตั้งชื่อ")}</button>{/if}
       {#if single}<button onclick={() => { onSubtitle(); onClose(); }}>{t("ให้ AI ทำซับไทย")}</button>{/if}
@@ -52,6 +53,9 @@
       {#if target.named}<button onclick={() => store({ name: null })}>{t("ใช้ชื่อเดิมของไฟล์")}</button>{/if}
       {#if target.card}<button onclick={() => (step = "move")}>{t("ย้ายไปหมวด ›")}</button>{/if}
       {#if target.offer}<button onclick={() => { onPutAway(); onClose(); }}>{t("ย้ายไปเก็บ")}</button>{/if}
+      <hr />
+      <button onclick={() => { onRemove(); onClose(); }}>{t("เอาออกจากรายการ")}</button>
+      <button onclick={() => { onDelete(); onClose(); }}>{t("ลบไฟล์…")}</button>
     {:else}
       <button onclick={() => (step = "menu")}>{t("‹ ย้ายไปหมวด")}</button>
       {#each categories as name}
@@ -70,6 +74,7 @@
   .menu button { display: block; width: 100%; padding: 6px 10px; border: 0; border-radius: 8px; color: #fff; background: transparent; text-align: left; cursor: pointer; }
   .menu button:hover { background: rgba(124, 92, 255, 0.45); }
   .ask { top: 40%; left: 50%; transform: translate(-50%, -50%); width: 360px; padding: 18px; display: flex; flex-direction: column; gap: 10px; }
+  hr { margin: 4px; border: 0; border-top: 1px solid #ffffff1a; }
   input { border: 0; border-radius: 10px; padding: 8px; color: #fff; background: #2d2950; }
   .buttons { display: flex; justify-content: flex-end; gap: 8px; }
   .buttons button { border: 0; border-radius: 16px; padding: 7px 18px; color: #fff; background: #3a365a; cursor: pointer; }

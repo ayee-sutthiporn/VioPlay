@@ -2,6 +2,34 @@
 
 แต่ละหัวข้อคือข้อความที่ผู้ใช้เห็นตอนแอปแจ้งว่ามีรุ่นใหม่ เขียนหัวข้อของรุ่นนั้นก่อนรัน `scripts\release.ps1` โดยแยก `### th` `### en` `### zh` แอปจะแสดงภาษาที่ผู้ใช้เลือก
 
+## 0.5.0
+### th
+- เลือกโฟลเดอร์หนังได้หลายโฟลเดอร์จากหลายไดรฟ์
+- คลิกขวาเอาหนังออกจากรายการ หรือลบไฟล์ลงถังรีไซเคิล
+- แสดงโปสเตอร์ ปี คะแนน และเรื่องย่อจาก TMDB (ปิดไว้ เปิดได้ในตั้งค่า)
+- แก้จอเขียวหรือจอดำเมื่อเปลี่ยนโหมดภาพ
+- เมนูคลิกขวาแสดงปุ่มลัด และเพิ่ม PageUp / PageDown เปลี่ยนตอน
+- หน้าหลักเอาโลโก้ที่ซ้ำกับ Title bar ออก
+- แก้แถบชื่อเรื่องตอนเต็มจอบังแผงปรับภาพและรายการเล่น
+
+### en
+- Film folders can be several, on several drives
+- Right-click to remove a film from the list, or move its files to the Recycle Bin
+- Posters, year, score and summary from TMDB (off until you turn it on in Settings)
+- Fixed a green or black picture after changing the picture mode
+- The right-click menu shows the keys; PageUp / PageDown change episode
+- Removed the second logo on the library page
+- In full screen the name bar no longer covers the picture panel and playlist
+
+### zh
+- 可添加多个影片文件夹，分布在多个硬盘上
+- 右键可将影片从列表移除，或将文件移到回收站
+- 显示来自 TMDB 的海报、年份、评分和简介（默认关闭，可在设置中开启）
+- 修复切换画面模式后出现绿屏或黑屏
+- 右键菜单显示快捷键；新增 PageUp / PageDown 切换剧集
+- 去掉首页与标题栏重复的图标
+- 全屏时片名栏不再遮挡画面面板和播放列表
+
 ## 0.4.0
 ### th
 - Title bar ใหม่ของ VioPlay เอง แสดงชื่อเรื่อง ตอนเต็มจอชื่อเรื่องอยู่ด้านบน

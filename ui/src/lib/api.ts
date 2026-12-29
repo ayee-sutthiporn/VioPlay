@@ -14,6 +14,7 @@ export interface Snapshot {
 export interface Settings {
   language: string;
   seek_step_seconds: number; audio_languages: string[]; subtitle_languages: string[];
+  tmdb_enabled: boolean; tmdb_key: string;
   auto_resume: boolean; auto_next: boolean; max_volume: number; hardware_decoding: string;
   subtitle_font: string; subtitle_size: number; subtitle_color: string; subtitle_outline_color: string;
   subtitle_outline: number; subtitle_margin: number; audio_device: string | null; passthrough: boolean;
@@ -48,5 +49,5 @@ export interface Card {
   key: string; title: string; category: string | null; hidden: boolean; series: boolean; videos: Video[]; progress: number[];
   file_title: string; named: boolean;
 }
-export interface Page { folder: string; missing: boolean; cards: Card[]; error: string | null; categories: string[] }
-export const emptyPage: Page = { folder: "", missing: false, cards: [], error: null, categories: [] };
+export interface Page { folders: string[]; missing: string[]; cards: Card[]; error: string | null; categories: string[] }
+export const emptyPage: Page = { folders: [], missing: [], cards: [], error: null, categories: [] };

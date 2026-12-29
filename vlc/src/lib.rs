@@ -327,7 +327,9 @@ impl Engine for VlcEngine {
                 let option = CString::new(format!(":start-time={:.3}", start_ms as f64 / 1000.0)).unwrap();
                 (self.api.libvlc_media_add_option)(media, option.as_ptr());
             }
-            let decoding = CString::new(format!(":avcodec-hw={}", self.decoding)).unwrap();
+            // the adjust filter cannot work on pictures that stay on the graphics card (they come out green or black)
+            let hardware = if self.adjust == [1.0; 4] { self.decoding } else { "none" };
+            let decoding = CString::new(format!(":avcodec-hw={hardware}")).unwrap();
             (self.api.libvlc_media_add_option)(media, decoding.as_ptr());
             // switched on before the film starts, the picture filter needs no pause
             self.adjusting = self.adjust != [1.0; 4];
@@ -445,34 +447,23 @@ impl Engine for VlcEngine {
         unsafe { self.apply_aspect() }
     }
 
-    fn set_adjust(&mut self, adjust: [f32; 4]) {
+    fn set_adjust(&mut self, adjust: [f32; 4]) -> bool {
         self.adjust = adjust;
         unsafe {
             let state = (self.api.libvlc_media_player_get_state)(self.player);
             if !self.adjusting {
-                if adjust == [1.0; 4] || !(3..=4).contains(&state) {
-                    return; // `open` switches it on for the next file
-                }
-                // libVLC ignores switching the filter on under a running picture, unless it is paused for a moment
-                if state == 3 {
-                    (self.api.libvlc_media_player_set_pause)(self.player, 1);
-                    sleep(Duration::from_millis(80));
-                }
-                (self.api.libvlc_video_set_adjust_int)(self.player, 0, 1);
-                self.adjusting = true;
-                self.adjust_values();
-                if state == 3 {
-                    (self.api.libvlc_media_player_set_pause)(self.player, 0);
-                }
-            } else {
-                self.adjust_values();
+                // `open` switches the filter on: libVLC does not reliably take it up under a running picture, and
+                // never with one decoded on the graphics card
+                return adjust != [1.0; 4] && (3..=4).contains(&state);
             }
+            self.adjust_values();
             if state == 4 {
                 // a paused picture is only drawn again after a seek
                 let at = (self.api.libvlc_media_player_get_time)(self.player);
                 (self.api.libvlc_media_player_set_time)(self.player, at);
             }
         }
+        false
     }
 
     fn set_equalizer(&mut self, preset: Option<(f32, [f32; 10])>) {

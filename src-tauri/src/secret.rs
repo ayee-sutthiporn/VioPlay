@@ -1,7 +1,7 @@
 //! The room behind the password. It stays open only in memory, until it is left or the app ends.
 
 use crate::{
-    library::{change_catalog, main_folder, with_progress, CardView},
+    library::{change_catalog, roots, with_progress, CardView},
     session::{data_folder, Session},
 };
 use serde::Serialize;
@@ -10,7 +10,7 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 use tauri::State;
-use vioplay_core::{ai_subtitles, catalog::Entry, library, playlist, secret, store, stow};
+use vioplay_core::{ai_subtitles, catalog::Entry, folders, library, playlist, secret, store, stow};
 
 #[derive(Default)]
 pub struct Room(AtomicBool);
@@ -104,23 +104,25 @@ pub async fn secret_cards(room: State<'_, Room>, session: State<'_, Session>) ->
     if !room.is_open() {
         return Ok(Vec::new());
     }
-    let (chosen, history) = session.ask(|p| (p.settings.main_folder.clone(), p.history.clone())).unwrap_or_default();
-    let folder = main_folder(chosen);
+    let chosen = roots(&session)?;
+    let history = session.ask(|p| p.history.clone()).unwrap_or_default();
     // folders put there before their names were hidden get numbers now that the room can tell what is what
     if let Ok(lock) = sealing_lock() {
-        let at = folder.clone();
-        for (from, to) in blocking(move || stow::conceal_names(&at, &lock)).await? {
+        let at = chosen.clone();
+        let moved = blocking(move || at.iter().flat_map(|root| stow::conceal_names(root, &lock)).collect::<Vec<_>>()).await?;
+        for (from, to) in moved {
             let _ = ai_subtitles::moved(&subtitle_store(), &from, &to);
             session.forget_picture(&from);
             session.moved(from, to);
         }
     }
     let history = session.ask(|p| p.history.clone()).unwrap_or(history);
-    blocking(move || with_progress(library::put_away(&folder), &history)).await
+    blocking(move || with_progress(library::put_away_in(&chosen), &history)).await
 }
 
-fn root(session: &Session) -> PathBuf {
-    main_folder(session.ask(|p| p.settings.main_folder.clone()).unwrap_or_default())
+/// The chosen folder the film is in: it goes into that folder's hidden one, never across drives.
+fn root(chosen: &[PathBuf], film: &Path) -> PathBuf {
+    folders::holding(chosen, film).or_else(|| chosen.first()).cloned().unwrap_or_default()
 }
 
 /// Moves a film put away into the hidden folder; what the app keeps about it follows.
@@ -159,11 +161,16 @@ pub async fn put_away(
     paths: Vec<String>,
 ) -> Result<(), String> {
     let lock = std::sync::Arc::new(sealing_lock()?);
-    let root = root(&session);
+    let chosen = roots(&session)?;
     let (mut failed, mut left) = (0, 0);
+    // a series whose episodes are all put away one by one must not stay known either
+    let series = paths.iter().filter_map(|p| Path::new(p).parent()).filter(|f| !chosen.iter().any(|root| root == f));
+    let named: Vec<String> = series.map(|f| f.to_string_lossy().into_owned()).chain(paths.clone()).chain([key.clone()]).collect();
+    crate::tmdb::forget(&named);
     for path in paths.iter().map(PathBuf::from) {
         jobs.stop(Some(&path));
         session.forget_picture(&path);
+        let root = root(&chosen, &path);
         let (from, sealing) = (path.clone(), lock.clone());
         match blocking(move || secret::hide(&from, made(&from).as_deref(), &sealing)).await? {
             Ok(hidden) => {
@@ -192,9 +199,10 @@ pub async fn encrypt(room: State<'_, Room>, session: State<'_, Session>, paths: 
         return Ok(());
     }
     let lock = std::sync::Arc::new(sealing_lock()?);
-    let root = root(&session);
+    let chosen = roots(&session)?;
     let mut failed = 0;
     for path in paths.iter().map(PathBuf::from).filter(|p| secret::is_secret(p)) {
+        let root = root(&chosen, &path);
         let (from, sealing) = (path.clone(), lock.clone());
         match blocking(move || secret::hide(&from, made(&from).as_deref(), &sealing)).await? {
             Ok(hidden) => {
@@ -219,12 +227,12 @@ pub async fn stow_films(
         return Ok(());
     }
     let lock = std::sync::Arc::new(sealing_lock()?);
-    let root = root(&session);
+    let chosen = roots(&session)?;
     let mut failed = 0;
     for path in paths.iter().map(PathBuf::from).filter(|p| secret::is_secret(p)) {
         jobs.stop(Some(&path));
         session.forget_picture(&path);
-        match stowed(&root, &path, lock.clone()).await? {
+        match stowed(&root(&chosen, &path), &path, lock.clone()).await? {
             Some(kept) => session.moved(path, kept),
             None => failed += 1,
         }
@@ -242,7 +250,7 @@ pub async fn take_out(
     if !room.is_open() {
         return Ok(());
     }
-    let root = root(&session);
+    let chosen = roots(&session)?;
     let mut failed = 0;
     for path in paths.iter().map(PathBuf::from) {
         jobs.stop(Some(&path));
@@ -250,6 +258,7 @@ pub async fn take_out(
         let sealed = ai_subtitles::existing(&subtitle_store(), &path).zip(ai_subtitles::text(&subtitle_store(), &path));
         session.forget_picture(&path);
         // back to where it was, then back under its own name
+        let root = root(&chosen, &path);
         let (folder, from) = (root.clone(), path.clone());
         let Ok(back) = blocking(move || stow::out(&folder, &from)).await? else {
             failed += 1;

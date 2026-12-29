@@ -23,3 +23,7 @@ pub mod translate;
 pub mod ai_subtitles;
 pub mod subtitle_job;
 pub mod stream;
+pub mod folders;
+pub mod removed;
+pub mod delete;
+pub mod tmdb;

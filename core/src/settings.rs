@@ -15,7 +15,13 @@ pub struct Settings {
     pub subtitle_languages: Vec<String>,
     pub auto_resume: bool,
     pub auto_next: bool,
+    /// The one folder of older versions, read while `folders` is empty.
     pub main_folder: Option<String>,
+    pub folders: Vec<String>,
+    /// Off until the viewer turns it on: the titles of films leave the computer.
+    pub tmdb_enabled: bool,
+    /// The viewer's own TMDB key; empty uses the one the app was built with.
+    pub tmdb_key: String,
     /// Above 100 boosts the sound.
     pub max_volume: u8,
     /// "auto", "on" or "off"
@@ -49,6 +55,9 @@ impl Default for Settings {
             auto_resume: true,
             auto_next: true,
             main_folder: None,
+            folders: Vec::new(),
+            tmdb_enabled: false,
+            tmdb_key: String::new(),
             max_volume: 100,
             hardware_decoding: "auto".into(),
             subtitle_font: "Leelawadee UI".into(),
@@ -117,6 +126,7 @@ impl Settings {
         if self.subtitle_font.trim().is_empty() {
             self.subtitle_font = "Leelawadee UI".into();
         }
+        self.tmdb_key = self.tmdb_key.trim().to_string();
         if self.translator != "claude" {
             self.translator = "ollama".into();
         }
