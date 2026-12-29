@@ -1,100 +1,134 @@
 # VioPlay
 
-เครื่องเล่นวิดีโอบน Windows เขียนด้วย Rust + Tauri + Svelte ใช้ libVLC เล่นภาพและเสียง
+A video player and film library for Windows, built with Rust, Tauri 2, Svelte 5 and libVLC.
 
-มีตัวเล่น หน้าหลัก ภาพตัวอย่าง และห้องลับแล้ว
+> **The user interface is in Thai.** Menu names below are shown in Thai with an English translation.
 
-## หน้าหลัก
+**[Download the latest installer](https://github.com/ayee-sutthiporn/VioPlay-releases/releases/latest)** · Windows 10/11, 64-bit · installs for the current user, no administrator rights needed
 
-แสดงวิดีโอในโฟลเดอร์หลักรวมโฟลเดอร์ย่อย โดยไม่แก้ ไม่ย้าย และไม่ลบไฟล์
+## Features
 
-- โฟลเดอร์ย่อยที่มีตั้งแต่ 2 คลิปเป็นซีรีส์ เรียงตอนจาก `S01E02`, `1x02`, `EP02`, `ตอนที่ 2`
-- โฟลเดอร์ชั้นแรกชื่อแบบ `02_Anime` ให้หมวด `Anime`
-- หมวดกำหนดเองได้ใน `categories.json` (เมนู "จัดการหมวด" > "แก้ไฟล์หมวด" แล้ว "โหลดหมวดใหม่") หมวดที่อยู่บนชนะ
-- คลิกขวาการ์ด: เปลี่ยนชื่อ หรือย้ายหมวด (มีผลเฉพาะในแอป)
-- "AI แยกหมวด" และ "AI ตั้งชื่อ" (อยู่ในเมนู "จัดการหมวด") ใช้ Ollama ในเครื่องนี้เท่านั้น ส่งแค่ชื่อไฟล์ ตั้งค่าในหน้าตั้งค่า
-- ครั้งแรกคัดลอกโฟลเดอร์หลัก `categories.json` ชื่อที่ตั้งไว้ และค่า AI จาก MyPlayer โดยอ่านอย่างเดียว
+### Player
+
+- Plays `mp4`, `mkv`, `avi` and `mov` through libVLC, with resume, auto-play of the next episode and a playlist
+- Audio and subtitle tracks, playback speed, aspect ratio, picture and audio modes, HDR to SDR
+- Subtitle appearance, audio output device, passthrough, hardware decoding, volume up to 200%
+- Thumbnail preview while pointing at the seek bar
+- Can be registered as a video player in Windows, with a file icon per extension
+
+### Library
+
+The main page shows the videos in one folder and its sub-folders as cards. Browsing never changes, moves or deletes a file.
+
+- A sub-folder with two or more clips becomes a series, ordered by `S01E02`, `1x02`, `EP02` or `ตอนที่ 2`
+- A first-level folder named like `02_Anime` puts its content in the category `Anime`
+- Categories can also be defined in `categories.json`; the first matching rule wins
+- Right-click a card to rename it or change its category (inside the app only)
+- Optional sorting and naming by a local AI through [Ollama](https://ollama.com); only file names are sent to it
 
 ```json
-{ "categories": [ { "name": "การ์ตูน", "match": ["02_Anime"], "hidden": false } ] }
+{ "categories": [ { "name": "Cartoons", "match": ["02_Anime"], "hidden": false } ] }
 ```
 
-## ซับไทยด้วย AI
+### AI subtitles (Thai)
 
-คลิกขวาที่หนังบนหน้าหลัก > "ให้ AI ทำซับไทย" แล้วเลือกว่าจะทำจากอะไร: ซับที่มี (ซับข้อความในไฟล์ หรือ `.srt` `.ass`) หรือ "ฟังจากเสียง" เลือกผู้แปลในตั้งค่า: Ollama ในเครื่อง (ต้องเปิด Ollama และเลือกโมเดลก่อน) หรือ Claude CLI (ข้อความซับถูกส่งไป Anthropic) ต้องมี `ffmpeg` และ `ffprobe` ซับเก็บใน `%APPDATA%\VioPlay\subtitles` ไม่แตะโฟลเดอร์หนัง ในห้องลับใช้ได้เหมือนกัน และซับที่ได้ถูกเข้ารหัส 
+Right-click a film and choose **ให้ AI ทำซับไทย** (make Thai subtitles with AI), from either:
 
-"ฟังจากเสียง" ใช้ whisper.cpp ในเครื่องนี้ (การ์ดจอผ่าน Vulkan) สร้างด้วย `scripts/fetch-whisper.ps1` ซึ่งดาวน์โหลดโมเดลราว 1.6 GB เสียงส่งผ่าน pipe ไม่มีไฟล์เสียงลงดิสก์ ถ้าเสียงเป็นภาษาไทยอยู่แล้วจะได้ซับโดยไม่ต้องแปล รายละเอียดอยู่ที่ `docs/superpowers/specs/2026-12-28-vioplay-ai-subtitles.md`
+- **an existing subtitle**: a text track inside the file, or a `.srt` / `.ass` beside it
+- **the speech**: transcribed on your own GPU with [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (Vulkan). The audio is piped and never written to disk
 
-## ตัวติดตั้ง
+Translation is done by a local Ollama model, or by the Claude CLI, in which case the subtitle text is sent to Anthropic. This needs `ffmpeg` and `ffprobe`. The installer does not include a speech model: download one such as [`ggml-large-v3-turbo.bin`](https://huggingface.co/ggerganov/whisper.cpp) (about 1.6 GB) and select it under Settings › AI.
 
-`scripts/make-installer.ps1` สร้าง `target\installer\VioPlay-Setup-<เวอร์ชัน>.exe` (ต้องมี NSIS: `winget install NSIS.NSIS`) ติดตั้งให้ผู้ใช้คนเดียวที่ `%LOCALAPPDATA%\Programs\VioPlay` ไม่ต้องใช้สิทธิ์ admin ใส่แอป, libVLC, ffmpeg, ffprobe และ whisper-cli ไม่ใส่โมเดลถอดเสียง (เลือกไฟล์ในตั้งค่า > AI) ถอนการติดตั้งแล้วข้อมูลใน `%APPDATA%\VioPlay` และห้องลับยังอยู่ ตัวติดตั้งนี้ใช้ในเครื่องตัวเอง ยังไม่ได้แนบสัญญาอนุญาตสำหรับแจกจ่าย
+### Secret room
 
-## อัปเดตและออกรุ่นใหม่
+A password-protected area for films you do not want on the main page.
 
-แอปเช็กรุ่นใหม่ตอนเปิด และที่ ตั้งค่า › เกี่ยวกับ โดยอ่านจาก https://github.com/ayee-sutthiporn/VioPlay-releases ติดตั้งเฉพาะไฟล์ที่เซ็นด้วยกุญแจใน `%USERPROFILE%\.vioplay\update.key` (**ต้องสำรองไว้ ถ้าหาย ตัวที่ติดตั้งแล้วจะอัปเดตไม่ได้**)
+1. Press `Ctrl` + `Shift` + `H` and set a password
+2. Hold `Ctrl` + `Shift`, right-click a film and choose **ย้ายไปเก็บ** (put away)
+3. Press `Ctrl` + `Shift` + `H` to open the room, and again to lock it
 
-ออกรุ่นใหม่: เขียนหัวข้อ `## 0.3.0` ใน `CHANGELOG.md` (ผู้ใช้เห็นข้อความนี้ตอนอัปเดต) แล้วรัน `scripts\release.ps1 0.3.0` จากนั้น commit เลขเวอร์ชัน
+A film put away gets a random name, the first and last 8 MB of the file and its subtitles are encrypted (XChaCha20, keys sealed with X25519, password hashed with Argon2), and it is moved into a hidden `_vault` folder whose folder names are numbers. Taking it out restores it byte for byte to where it was.
 
-## ห้องลับ
+**Know the limits before relying on it:**
 
-กด Ctrl + Shift + H ตั้งรหัสก่อนหนึ่งครั้ง จากนั้นกด Ctrl + Shift ค้างแล้วคลิกขวาที่หนัง > "ย้ายไปเก็บ" (คลิกขวาธรรมดาไม่แสดง) ไฟล์ได้ชื่อสุ่ม หัวและท้ายไฟล์กับซับถูกเข้ารหัส แล้วย้ายเข้าโฟลเดอร์ซ่อน `_vault` ในโฟลเดอร์หนังหลัก (ชื่อโฟลเดอร์ในนั้นเป็นรหัส เห็นชื่อจริงได้ในห้องลับ เอาออกแล้วกลับที่เดิม) **ลืมรหัสแล้วกู้ไม่ได้** ออกจากห้องลับด้วย Ctrl + Shift + H รายละเอียดอยู่ที่ `docs/superpowers/specs/2026-12-27-vioplay-secret-room.md`
+- **A forgotten password cannot be recovered**, and neither can the films
+- Only the two ends of a large file are encrypted. Someone with the right tools can recover parts of the picture from the middle. Files under 16 MB are encrypted completely
+- `_vault` is only hidden by Windows; it is visible when hidden items are shown
+- It modifies your video files. Keep a backup of anything you cannot replace
 
-## ภาพตัวอย่าง
+## Updates
 
-- การ์ดแสดงภาพที่ 10% ของเรื่อง (ซีรีส์ใช้ตอนแรก) จับครั้งเดียวแล้วเก็บใน `cache\pictures`
-- ชี้หรือลากแถบเวลา จะขึ้นเวลาทันทีและภาพตามมา ภาพที่จางคือยังเป็นของเวลาก่อนหน้า
-- จับภาพด้วย libVLC ถ้าจับไม่ได้จึงใช้ FFmpeg (`ffmpeg.exe` ข้างแอป หรือใน PATH)
+The app checks [VioPlay-releases](https://github.com/ayee-sutthiporn/VioPlay-releases) when it starts, and from Settings › เกี่ยวกับ (About). It shows what changed and asks before installing. Only installers signed with the project's key are accepted.
 
-## สิ่งที่ต้องมี
+## Keyboard shortcuts
 
-- Rust (toolchain GNU พร้อม MinGW หรือ MSVC), Node.js
-- libVLC 3 ใน `vendor/libvlc`: รัน `scripts/fetch-libvlc.ps1` (คัดลอกจากผลบิลด์ของ MyPlayer)
-- ffmpeg ใน PATH (ใช้ตอนรันเทสต์ และเป็นตัวสำรองจับภาพ)
+They work with both the English and the Thai keyboard layout.
 
-## บิลด์และรัน
+| Key | Action |
+|---|---|
+| `Space` | Play / pause |
+| `←` `→` | Seek 5 seconds (configurable); with `Ctrl`, 60 seconds |
+| `↑` `↓` or mouse wheel | Volume ±5 |
+| Horizontal mouse wheel | Seek forward / back |
+| `M` | Mute |
+| `Home` | Back to the start |
+| `F` or double-click | Full screen (`Esc` to leave) |
+| `Esc` (windowed) | Back to the library |
+| `Backspace` | Leave a series page |
+| `A` / `S` | Next audio / subtitle track |
+| `G` / `H` | Subtitles 100 ms earlier / later |
+| `J` / `K` | Audio 100 ms earlier / later |
+| `Ctrl` + `O` | Open a file |
+
+Drag the picture to move the window. Drop a video to open it, or a `.srt` / `.ass` while watching to use it.
+
+## Data
+
+Everything the app remembers is in `%APPDATA%\VioPlay`: settings, playback history, categories, names given in the app, AI subtitles and a cache that can be deleted. Uninstalling leaves this folder and the secret room as they are.
+
+## Building from source
+
+Requirements:
+
+- Rust (GNU toolchain with MinGW-w64, or MSVC) and Node.js
+- libVLC 3 (64-bit) in `vendor/libvlc`: `libvlc.dll`, `libvlccore.dll` and `plugins/`, for example from the [VideoLAN.LibVLC.Windows](https://www.nuget.org/packages/VideoLAN.LibVLC.Windows) NuGet package. (`scripts/fetch-libvlc.ps1` copies it from a local project of the author and will not work elsewhere)
+- `ffmpeg` on `PATH`, used by the tests and as a fallback for thumbnails
 
 ```powershell
 cd ui; npm install; npm run build; cd ..
 cargo build --release
-.\target\release\vioplay.exe            # หรือต่อท้ายด้วย path ของวิดีโอ
+.\target\release\vioplay.exe            # optionally followed by the path of a video
 ```
 
-## เทสต์
+Tests:
 
 ```powershell
 cargo test
 cd ui; npm test; npm run check
 ```
 
-## ปุ่มลัด
+Installer (needs [NSIS](https://nsis.sourceforge.io) and the Vulkan SDK):
 
-ใช้ได้ทั้งแป้นไทยและอังกฤษ
+```powershell
+.\scripts\fetch-whisper.ps1     # builds whisper-cli and downloads the speech model
+.\scripts\make-installer.ps1    # writes target\installer\VioPlay-Setup-<version>.exe
+```
 
-| ปุ่ม | ทำอะไร |
+### Releasing (maintainer)
+
+Write a `## x.y.z` section in `CHANGELOG.md` (users see this text when offered the update), run `scripts\release.ps1 x.y.z`, then commit the version change. The signing key is read from `%USERPROFILE%\.vioplay\update.key` and is not part of this repository; without it, installed copies will not accept updates. A fork needs its own key, public key and release repository (`src-tauri/tauri.conf.json`, `scripts/release.ps1`).
+
+## Layout
+
+| Folder | Content |
 |---|---|
-| Space | เล่น / หยุด |
-| ← → | ข้าม 5 วินาที (ปรับได้ในตั้งค่า), กด Ctrl = 60 วินาที |
-| ↑ ↓ หรือล้อเมาส์ | เสียง ±5 |
-| ล้อเมาส์แนวนอน | ข้ามไปข้างหน้า / ย้อนกลับ |
-| M | ปิดเสียง |
-| Home | กลับไปต้นเรื่อง |
-| F หรือดับเบิลคลิก | เต็มจอ (Esc ออก) |
-| Esc (ไม่ได้เต็มจอ) | กลับหน้าหลัก |
-| Backspace | ออกจากหน้าซีรีส์ |
-| A / S | สลับเสียง / ซับ |
-| G / H | ซับเร็วขึ้น / ช้าลง 100 ms |
-| J / K | เสียงเร็วขึ้น / ช้าลง 100 ms |
-| Ctrl + O | เปิดไฟล์ |
+| `core/` | Library, playlist, history, subtitles, encryption; no UI |
+| `vlc/` | libVLC bindings |
+| `src-tauri/` | The Tauri application |
+| `ui/` | Svelte pages |
+| `installer/`, `scripts/` | NSIS installer and release scripts |
+| `docs/` | Design notes (in Thai) |
 
-ลากบนภาพเพื่อย้ายหน้าต่าง ลากไฟล์วิดีโอมาวางเพื่อเปิด ลากไฟล์ `.srt` `.ass` มาวางระหว่างดูเพื่อใช้ซับนั้น
+## Third-party software
 
-## ตัวเล่น
-
-- คลิกขวาบนภาพ: เมนูเล่น แทร็ก ความเร็ว อัตราส่วนภาพ โหมดภาพ โหมดเสียง
-- แผง "ปรับภาพและเสียง": ความสว่าง คอนทราสต์ สี แกมมา และแปลง HDR เป็น SDR
-- ตั้งค่า: หน้าตาซับ อุปกรณ์เสียง passthrough การถอดรหัสด้วยการ์ดจอ เสียงสูงสุด 100–200%
-- ตั้งเป็นแอปเปิดวิดีโอได้จากตั้งค่า (ใช้ชื่อคีย์เดียวกับแอป .NET จึงแทนที่กัน) และเปิดได้หน้าต่างเดียว
-
-## ข้อมูลที่เก็บ
-
-`%APPDATA%\VioPlay` มี `settings.json` (ค่าตั้งและโฟลเดอร์หลัก), `player.json` (เสียง ความเร็ว ซับ รายการเล่น), `history.json` (ตำแหน่งที่ดูค้างไว้), `categories.json`, `catalog.json` (ชื่อและหมวดที่ตั้งในแอป) และ `cache\` (ความยาววิดีโอและภาพบนการ์ด ลบได้)
+The installer includes [FFmpeg](https://ffmpeg.org) (GPL v3, [gyan.dev build](https://www.gyan.dev/ffmpeg/builds/)), [libVLC](https://www.videolan.org/vlc/libvlc.html) (LGPL v2.1+, some plugins GPL v2+) and [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (MIT).

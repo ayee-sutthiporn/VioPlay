@@ -1,11 +1,11 @@
-## ติดตั้ง
+## Install
 
-โหลด `VioPlay-Setup-*.exe` แล้วเปิด ติดตั้งเฉพาะผู้ใช้ปัจจุบัน ไม่ต้องใช้สิทธิ์ผู้ดูแล
+Download `VioPlay-Setup-*.exe` and run it. It installs for the current user; no administrator rights are needed. The user interface is in Thai.
 
-## ซอฟต์แวร์ที่มากับตัวติดตั้ง
+## Bundled software
 
-| โปรแกรม | สัญญาอนุญาต | ซอร์สโค้ด |
+| Software | Licence | Source code |
 |---|---|---|
-| FFmpeg / FFprobe (full build โดย gyan.dev) | GPL v3 | https://ffmpeg.org/download.html และ https://www.gyan.dev/ffmpeg/builds/ |
-| libVLC | LGPL v2.1+ (ปลั๊กอินบางตัว GPL v2+) | https://www.videolan.org/vlc/download-sources.html |
+| FFmpeg / FFprobe (full build by gyan.dev) | GPL v3 | https://ffmpeg.org/download.html and https://www.gyan.dev/ffmpeg/builds/ |
+| libVLC | LGPL v2.1+ (some plugins GPL v2+) | https://www.videolan.org/vlc/download-sources.html |
 | whisper.cpp | MIT | https://github.com/ggml-org/whisper.cpp |
