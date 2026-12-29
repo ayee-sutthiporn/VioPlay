@@ -67,6 +67,8 @@ api! {
     libvlc_media_player_get_length: fn(P) -> i64;
     libvlc_media_player_set_rate: fn(P, c_float) -> c_int;
     libvlc_audio_set_volume: fn(P, c_int) -> c_int;
+    libvlc_audio_get_volume: fn(P) -> c_int;
+    libvlc_video_get_spu: fn(P) -> c_int;
     libvlc_audio_set_mute: fn(P, c_int);
     libvlc_audio_get_track_description: fn(P) -> *mut Description;
     libvlc_audio_set_track: fn(P, c_int) -> c_int;
@@ -302,6 +304,13 @@ impl VlcEngine {
             (self.api.libvlc_track_description_list_release)(head);
         }
         tracks
+    }
+}
+
+impl VlcEngine {
+    /// What libVLC is really doing: (volume, subtitle track).
+    pub fn heard_and_shown(&self) -> (i32, i32) {
+        unsafe { ((self.api.libvlc_audio_get_volume)(self.player), (self.api.libvlc_video_get_spu)(self.player)) }
     }
 }
 

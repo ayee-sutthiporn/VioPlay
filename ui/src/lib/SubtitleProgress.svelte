@@ -40,7 +40,7 @@
 {/if}
 
 <style>
-  .job { position: fixed; z-index: 3; top: 8px; right: 8px; display: flex; align-items: center; gap: 10px; max-width: 80vw;
+  .job { position: fixed; z-index: 3; top: calc(var(--top, 32px) + 8px); right: 8px; display: flex; align-items: center; gap: 10px; max-width: 80vw;
          padding: 8px 14px; border-radius: 16px; background: rgba(20, 18, 40, 0.92); }
   .low { top: auto; bottom: 12px; }
   .bad { color: #ffb4b4; }

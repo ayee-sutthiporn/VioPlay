@@ -6,8 +6,8 @@ export interface Snapshot {
   state: "idle" | "opening" | "playing" | "paused" | "ended" | "failed";
   time_ms: number; length_ms: number; title: string; volume: number; muted: boolean; rate: number;
   audio: Track[]; audio_id: number | null; subtitles: Track[]; subtitle_id: number;
-  playlist: Item[]; next_in_seconds: number | null;
-  playlist_open: boolean; playlist_width: number; fullscreen: boolean; error: string | null;
+  playlist: Item[]; 
+  playlist_open: boolean; playlist_width: number; fullscreen: boolean; maximized: boolean; error: string | null;
   max_volume: number; aspect: string; adjust: number[]; picture_mode: string; audio_mode: string;
   hdr_to_sdr: boolean; hdr: boolean; subtitle_delay_ms: number; audio_delay_ms: number; chapters: number[];
 }
@@ -25,8 +25,8 @@ export const send = (command: string, args: Record<string, unknown> = {}) => inv
 
 export const empty: Snapshot = {
   state: "idle", time_ms: 0, length_ms: 0, title: "", volume: 100, muted: false, rate: 1,
-  audio: [], audio_id: null, subtitles: [], subtitle_id: -1, playlist: [], next_in_seconds: null,
-  playlist_open: false, playlist_width: 340, fullscreen: false, error: null,
+  audio: [], audio_id: null, subtitles: [], subtitle_id: -1, playlist: [], 
+  playlist_open: false, playlist_width: 340, fullscreen: false, maximized: false, error: null,
   max_volume: 100, aspect: "auto", adjust: [1, 1, 1, 1], picture_mode: "standard", audio_mode: "normal",
   hdr_to_sdr: false, hdr: false, subtitle_delay_ms: 0, audio_delay_ms: 0, chapters: [],
 };

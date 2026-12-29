@@ -4,6 +4,9 @@
 use tauri::{App, AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
+/// The height of the title bar in TitleBar.svelte.
+const TITLE_BAR: f64 = 32.0;
+
 /// The child window libVLC draws into.
 pub struct Video(pub isize);
 
@@ -43,7 +46,6 @@ pub fn setup(app: &mut App) -> Result<isize, Box<dyn std::error::Error>> {
         }
         _ => {}
     });
-    keep_title_active(parent as isize, &controls);
     let handle = app.handle().clone();
     controls.on_window_event(move |event| {
         if let WindowEvent::CloseRequested { api, .. } = event {
@@ -52,18 +54,6 @@ pub fn setup(app: &mut App) -> Result<isize, Box<dyn std::error::Error>> {
         }
     });
     Ok(video)
-}
-
-/// The keyboard focus is in the controls window, which would leave the title bar greyed out as if another program were in
-/// front. The frame is repainted as active for as long as either of the two windows is.
-fn keep_title_active(main: isize, controls: &WebviewWindow) {
-    controls.on_window_event(move |event| {
-        if let WindowEvent::Focused(focused) = event {
-            // focus may be moving to the main window itself (a click on the title bar): leave the frame to Windows then
-            let active = *focused || unsafe { GetForegroundWindow() } == main as _;
-            unsafe { SendMessageW(main as _, WM_NCACTIVATE, active as usize, 0) };
-        }
-    });
 }
 
 /// The windows go at once; the tidying up happens aside. It must not run on the thread of the windows: the player asks
@@ -90,8 +80,10 @@ fn fit(main: &WebviewWindow, controls: &WebviewWindow, video: isize) {
     if main.is_minimized().unwrap_or(false) || size.width == 0 {
         return;
     }
+    // the pages draw a title bar over the top of the window, so the picture starts under it, except in full screen
+    let bar = if main.is_fullscreen().unwrap_or(false) { 0 } else { (TITLE_BAR * main.scale_factor().unwrap_or(1.0)).round() as i32 };
     unsafe {
-        SetWindowPos(video as _, HWND_TOP, 0, 0, size.width as i32, size.height as i32, SWP_NOACTIVATE);
+        SetWindowPos(video as _, HWND_TOP, 0, bar, size.width as i32, (size.height as i32 - bar).max(0), SWP_NOACTIVATE);
     }
     let _ = controls.set_position(position);
     let _ = controls.set_size(size);

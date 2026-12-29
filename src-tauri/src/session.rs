@@ -38,6 +38,7 @@ struct View {
     playlist_open: bool,
     playlist_width: f64,
     fullscreen: bool,
+    maximized: bool,
     error: Option<String>,
 }
 
@@ -121,6 +122,7 @@ impl Session {
                     playlist_open: player.prefs.playlist_open,
                     playlist_width: player.prefs.playlist_width,
                     fullscreen,
+                    maximized: app.get_webview_window("main").and_then(|w| w.is_maximized().ok()).unwrap_or(false),
                     error: None,
                     snapshot,
                 };
@@ -265,11 +267,6 @@ pub fn select_subtitle(session: State<Session>, id: i32) {
 #[tauri::command]
 pub fn step(session: State<Session>, offset: i32) {
     session.send(move |player, now| player.step(offset, now));
-}
-
-#[tauri::command]
-pub fn cancel_next(session: State<Session>) {
-    session.send(|player, _| player.cancel_next());
 }
 
 #[tauri::command]

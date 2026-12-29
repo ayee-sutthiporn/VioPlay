@@ -3,8 +3,9 @@
   import { onMount } from "svelte";
   import { listen } from "@tauri-apps/api/event";
   import { open } from "@tauri-apps/plugin-dialog";
-  import { empty, send, type Settings, type Snapshot } from "./lib/api";
-  import { action } from "./lib/keys";
+  import { aspects, empty, rates, send, type Settings, type Snapshot } from "./lib/api";
+  import { action, settingsKey } from "./lib/keys";
+  import TitleBar from "./lib/TitleBar.svelte";
   import ControlBar from "./lib/ControlBar.svelte";
   import Playlist from "./lib/Playlist.svelte";
   import SettingsPanel from "./lib/SettingsPanel.svelte";
@@ -25,6 +26,9 @@
     translator: "ollama", subtitle_ollama_model: null, subtitle_claude_model: "sonnet", whisper_model: null,
   });
   let showSettings = $state(false);
+  let section = $state(0); // of the settings
+  // the title bar takes the top of the window, but not in full screen
+  $effect(() => document.documentElement.style.setProperty("--top", view.fullscreen ? "0px" : "32px"));
   $effect(() => setLanguage(settings.language));
   let showPicture = $state(false);
   let barHeight = $state(0);
@@ -97,6 +101,21 @@
     if (typeof path === "string") play(path);
   }
 
+  function flash(text: string) {
+    shifted = text;
+    clearTimeout(shiftedTimer);
+    shiftedTimer = setTimeout(() => (shifted = null), 1500);
+  }
+
+  /** The logo: back to where the app begins, from wherever one is. */
+  async function goHome() {
+    if (screen === "starting") return;
+    if (screen === "player") await toLibrary();
+    if (secret) await leaveSecret();
+    showSettings = false;
+    library.home();
+  }
+
   const togglePlaylist = () => send("set_playlist", { open: !view.playlist_open, width: view.playlist_width });
   const volumeBy = (step: number) => send("set_volume", { percent: view.volume + step });
 
@@ -112,6 +131,15 @@
       return;
     }
     if (screen === "secret" && e.code === "Escape") return room?.back();
+    const wanted = settingsKey(e.code, e.ctrlKey);
+    if (wanted !== null && (screen === "library" || screen === "player")) {
+      e.preventDefault();
+      if (wanted !== "open") section = wanted;
+      showPicture = false;
+      menu = null;
+      showSettings = true;
+      return;
+    }
     const typing = e.target instanceof HTMLInputElement && ["text", "number", "password"].includes(e.target.type);
     if (e.altKey || typing) return;
     if (showSettings) { // Space and the arrows belong to the form
@@ -129,12 +157,27 @@
       else if (e.ctrlKey && e.code === "KeyO") pickFile();
       return;
     }
+    // Enter on a button of a menu or a panel presses that button
+    if (e.code.endsWith("Enter") && (e.target as HTMLElement).closest?.(".menu, .panel, aside")) return;
     const found = action(e.code, e.ctrlKey, settings.seek_step_seconds);
     if (!found) return;
     e.preventDefault();
     wake();
     const [command, args] = found;
+    if (command === "toggle_fullscreen" && e.repeat) return;
     if (command === "volume_by") volumeBy(args.step as number);
+    else if (command === "playlist") togglePlaylist();
+    else if (command === "picture") showPicture = !showPicture;
+    else if (command === "cycle_aspect") {
+      const [aspect, label] = aspects[(aspects.findIndex(([a]) => a === view.aspect) + 1) % aspects.length];
+      send("set_aspect", { aspect });
+      flash(`${t("อัตราส่วนภาพ")} ${t(label)}`);
+    } else if (command === "rate_by") {
+      const at = rates.indexOf(view.rate);
+      const rate = rates[Math.min(rates.length - 1, Math.max(0, (at < 0 ? rates.indexOf(1) : at) + (args.step as number)))];
+      send("set_rate", { rate });
+      flash(`${t("ความเร็ว")} ${rate}×`);
+    }
     else if (command === "cycle_audio") cycle("select_audio", view.audio.map((t) => t.id), view.audio_id);
     else if (command === "cycle_subtitle") cycle("select_subtitle", [...view.subtitles.map((t) => t.id), -1], view.subtitle_id);
     else if (command === "pick_file") pickFile();
@@ -144,9 +187,7 @@
     } else if (command === "delay_subtitle" || command === "delay_audio") {
       send(command, args);
       const ms = (command === "delay_subtitle" ? view.subtitle_delay_ms : view.audio_delay_ms) + (args.ms as number);
-      shifted = `${t(command === "delay_subtitle" ? "ซับ" : "เสียง")} ${ms > 0 ? "+" : ""}${ms} ms`;
-      clearTimeout(shiftedTimer);
-      shiftedTimer = setTimeout(() => (shifted = null), 1500);
+      flash(`${t(command === "delay_subtitle" ? "ซับ" : "เสียง")} ${ms > 0 ? "+" : ""}${ms} ms`);
     } else send(command, args);
   }
 
@@ -207,14 +248,6 @@
   {#if message}<div class="notice">{t(message)}</div>
   {:else if view.state === "idle"}<div class="notice">{t("ลากไฟล์วิดีโอมาวาง หรือกด Ctrl + O")}</div>{/if}
 
-  {#if view.next_in_seconds !== null}
-    <div class="next">
-      {t("กำลังเล่นตอนถัดไปใน {n} วินาที", { n: view.next_in_seconds })}
-      <button onclick={() => send("step", { offset: 1 })}>{t("เล่นเลย")}</button>
-      <button onclick={() => send("cancel_next")}>{t("ยกเลิก")}</button>
-    </div>
-  {/if}
-
   {#if visible}
     {#if view.playlist_open}<Playlist {view} bottom={barHeight} />{/if}
     <ControlBar {view} bind:height={barHeight} onPlaylist={togglePlaylist} onOpen={pickFile} onSettings={() => (showSettings = !showSettings)}
@@ -224,12 +257,22 @@
   {#if shifted}<div class="notice">{shifted}</div>{/if}
   {#if showPicture}<PicturePanel {view} onClose={() => (showPicture = false)} />{/if}
 
-  {#if visible}<button class="home" title={t("กลับหน้าหลัก")} onclick={toLibrary}><Icon name="left" size={18} />{t("หน้าหลัก")}</button>{/if}
+  {#if visible}
+    <!-- without a title bar, the name of the film goes up here -->
+    <div class={["top", { full: view.fullscreen }]}>
+      <button class="home" title={t("กลับหน้าหลัก")} onclick={toLibrary}><Icon name="left" size={18} />{t("หน้าหลัก")}</button>
+      {#if view.fullscreen}<span class="name">{view.title}</span>{/if}
+    </div>
+  {/if}
 {/if}
 
 {#if menu && screen === "player"}
   <PlayerMenu {view} x={menu.x} y={menu.y} onClose={() => (menu = null)} onPicture={() => (showPicture = true)}
               onPlaylist={togglePlaylist} onOpen={pickFile} onSettings={() => (showSettings = true)} onHome={toLibrary} />
+{/if}
+
+{#if !view.fullscreen}
+  <TitleBar title={screen === "player" ? view.title : ""} maximized={view.maximized} onHome={goHome} />
 {/if}
 
 <Library bind:this={library} hidden={screen !== "library"} onPlay={play} onSettings={() => (showSettings = true)}
@@ -240,7 +283,7 @@
 {#if screen === "library" && startupError}<div class="notice">{t(startupError)}</div>{/if}
 
 {#if showSettings}
-  <SettingsPanel {settings} onClose={(saved) => { if (saved) settings = saved; showSettings = false; }} />
+  <SettingsPanel {settings} bind:section onClose={(saved) => { if (saved) settings = saved; showSettings = false; }} />
 {/if}
 <SubtitleProgress low={screen !== "player"} {secret} />
 <UpdateBanner hidden={screen !== "library"} />
@@ -251,12 +294,13 @@
   /* form controls do not take the page font by themselves */
   :global(button), :global(input), :global(select) { font-family: inherit; font-size: inherit; }
   /* almost invisible rather than transparent: a fully transparent pixel lets the click fall through the window */
-  .picture { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.004); }
+  .picture { position: fixed; inset: var(--top, 32px) 0 0; background: rgba(0, 0, 0, 0.004); }
   .picture.idle { cursor: none; }
-  .home { position: fixed; top: 0; left: 0; display: inline-flex; align-items: center; gap: 6px; height: 34px; border: 0; border-radius: 0 0 17px 0; padding: 0 16px 0 12px; color: #fff;
+  .top { position: fixed; top: var(--top, 32px); left: 0; display: flex; align-items: center; gap: 14px; max-width: 100%; }
+  .top.full { right: 0; background: rgba(20, 18, 40, 0.78); }
+  .name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 16px; font-weight: 600; }
+  .home { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 34px; border: 0; border-radius: 0 0 17px 0; padding: 0 16px 0 12px; color: #fff;
           background: rgba(20, 18, 40, 0.78); cursor: pointer; }
   .notice { position: fixed; top: 45%; left: 50%; transform: translateX(-50%); padding: 10px 18px; border-radius: 16px;
             background: rgba(20, 18, 40, 0.85); pointer-events: none; white-space: nowrap; }
-  .next { position: fixed; right: 24px; bottom: 140px; padding: 10px 14px; border-radius: 16px; background: rgba(20, 18, 40, 0.92); }
-  .next button { margin-left: 10px; border: 0; border-radius: 12px; padding: 6px 14px; color: #fff; background: #7c5cff; cursor: pointer; }
 </style>

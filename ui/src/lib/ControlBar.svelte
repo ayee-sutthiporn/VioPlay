@@ -31,7 +31,7 @@
            oninput={(e) => send("set_volume", { percent: value(e) })} onchange={release} />
     <span class="number">{view.volume}</span>
     {#if view.hdr}<span class="hdr" title={t("ชื่อไฟล์บอกว่าอาจเป็น HDR")}>HDR</span>{/if}
-    <span class="title">{view.title}</span>
+    <span class="space"></span>
     <select title={t("ความเร็ว")} value={view.rate} onchange={(e) => { send("set_rate", { rate: value(e) }); release(e); }}>
       {#each rates as rate}<option value={rate}>{rate}×</option>{/each}
     </select>
@@ -45,10 +45,10 @@
       {#each view.subtitles as track}<option value={track.id}>{t(track.label)}</option>{/each}
     </select>
     <button title={t("เปิดไฟล์")} onclick={(e) => { onOpen(); release(e); }}><Icon name="folder-open" /></button>
-    <button title={t("ปรับภาพและเสียง")} onclick={(e) => { onPicture(); release(e); }}><Icon name="sliders" /></button>
-    <button title={t("รายการเล่น")} onclick={(e) => { onPlaylist(); release(e); }}><Icon name="list" /></button>
-    <button title={t("ตั้งค่า")} onclick={(e) => { onSettings(); release(e); }}><Icon name="settings" /></button>
-    <button title={t("เต็มจอ")} onclick={(e) => { send("toggle_fullscreen"); release(e); }}><Icon name={view.fullscreen ? "shrink" : "expand"} /></button>
+    <button title={`${t("ปรับภาพและเสียง")} (P)`} onclick={(e) => { onPicture(); release(e); }}><Icon name="sliders" /></button>
+    <button title={`${t("รายการเล่น")} (L)`} onclick={(e) => { onPlaylist(); release(e); }}><Icon name="list" /></button>
+    <button title={`${t("ตั้งค่า")} (Ctrl + ,)`} onclick={(e) => { onSettings(); release(e); }}><Icon name="settings" /></button>
+    <button title={`${t("เต็มจอ")} (Enter)`} onclick={(e) => { send("toggle_fullscreen"); release(e); }}><Icon name={view.fullscreen ? "shrink" : "expand"} /></button>
   </div>
 </div>
 
@@ -61,7 +61,7 @@
   .number { width: 26px; text-align: right; }
   .hdr { border: 1px solid #fff; border-radius: 5px; padding: 0 5px; font-size: 11px; font-weight: 700; }
   .time { font-variant-numeric: tabular-nums; font-size: 13px; }
-  .title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; opacity: 0.85; }
+  .space { flex: 1; }
   :global(.bar input[type="range"]) { appearance: none; height: 16px; margin: 0; background: transparent; cursor: pointer; }
   :global(.bar input[type="range"]::-webkit-slider-runnable-track) {
     height: 5px; border-radius: 3px;

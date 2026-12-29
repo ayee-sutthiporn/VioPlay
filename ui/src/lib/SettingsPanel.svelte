@@ -4,8 +4,10 @@
   import { open } from "@tauri-apps/plugin-dialog";
   import { send, type Settings } from "./api";
   import { checkUpdate, installUpdate, update } from "./update.svelte";
+  import { sectionNames, shortcuts } from "./keys";
 
-  let { settings, onClose }: { settings: Settings; onClose: (saved: Settings | null) => void } = $props();
+  let { settings, section = $bindable(0), onClose }:
+    { settings: Settings; section?: number; onClose: (saved: Settings | null) => void } = $props();
   // svelte-ignore state_referenced_locally
   let draft = $state({
     language: settings.language,
@@ -32,8 +34,7 @@
     claude: settings.subtitle_claude_model,
     whisper: settings.whisper_model ?? "",
   });
-  const tabs = ["เล่นวิดีโอ", "ซับ", "AI", "Windows", "เกี่ยวกับ"];
-  let tab = $state(tabs[0]);
+  const tab = $derived(sectionNames[section]);
   let models = $state<string[]>([]);
   let modelNote = $state("");
   async function loadModels() {
@@ -92,34 +93,52 @@
     if (associated !== associatedBefore) send("set_association", { on: associated });
     onClose(saved);
   }
+  function keydown(e: KeyboardEvent) {
+    if (e.ctrlKey && (e.code === "KeyS" || e.code.endsWith("Enter"))) {
+      e.preventDefault();
+      save();
+    }
+  }
 </script>
 
+<svelte:window onkeydown={keydown} />
+
 <div class="panel">
-  <div class="tabs" role="tablist">
-    {#each tabs as name}
-      <button role="tab" aria-selected={tab === name} class={{ on: tab === name }} onclick={() => (tab = name)}>{t(name)}</button>
+  <div class="sections" role="tablist" aria-orientation="vertical">
+    {#each sectionNames as name, index}
+      <button role="tab" aria-selected={section === index} class={{ on: section === index }} title={`Ctrl + ${index + 1}`}
+              onclick={() => (section = index)}>{t(name)}</button>
     {/each}
   </div>
   <div class="page" role="tabpanel">
-    {#if tab === "เล่นวิดีโอ"}
+    <h2>{t(tab)}</h2>
+    {#if tab === "ทั่วไป"}
       <!-- named in every language, so it can be found in a page one cannot read -->
       <label>Language · ภาษา · 语言<select bind:value={draft.language}>
         <option value="auto">{t("ตามภาษาของ Windows")}</option>
         <option value="th">{"ไทย"}</option><option value="en">English</option><option value="zh">简体中文</option>
       </select></label>
       <label>{t("ระยะข้ามด้วยปุ่มลูกศร (วินาที)")}<input type="number" min="1" max="120" bind:value={draft.step} /></label>
-      <label>{t("ภาษาเสียงที่ชอบ (เรียงตามลำดับ)")}<input type="text" bind:value={draft.audio} /></label>
-      <label class="check"><input type="checkbox" bind:checked={draft.resume} />{t("ดูต่อจากตำแหน่งเดิมอัตโนมัติ")}</label>
+      <label>{t("เมื่อเปิดหนังที่เคยดู")}<select bind:value={draft.resume}>
+        <option value={true}>{t("เล่นต่อจากเดิม")}</option>
+        <option value={false}>{t("เริ่มดูใหม่ตั้งแต่ต้น")}</option>
+      </select></label>
       <label class="check"><input type="checkbox" bind:checked={draft.next} />{t("เล่นตอนถัดไปอัตโนมัติ")}</label>
+      <label class="check"><input type="checkbox" bind:checked={associated} />{t("ใช้ VioPlay เปิดไฟล์วิดีโอ (mp4, mkv, avi, mov)")}</label>
+      <p class="hint">{t("หลังบันทึก เลือก VioPlay ใน ตั้งค่า Windows › แอป › แอปเริ่มต้น")}</p>
+    {:else if tab === "วิดีโอ"}
+      <label>{t("ถอดรหัสวิดีโอด้วยการ์ดจอ")}<select bind:value={draft.decoding}>
+        <option value="auto">{t("อัตโนมัติ")}</option><option value="on">{t("เปิด")}</option><option value="off">{t("ปิด")}</option>
+      </select></label>
+      <p class="hint">{t("สี ความสว่าง และอัตราส่วนภาพ ปรับได้ขณะดูจาก \"ปรับภาพและเสียง\" (ปุ่ม P) แอปจะจำค่าไว้")}</p>
+    {:else if tab === "เสียง"}
+      <label>{t("ภาษาเสียงที่ชอบ (เรียงตามลำดับ)")}<input type="text" bind:value={draft.audio} /></label>
       <label>{t("ระดับเสียงสูงสุด (%, เกิน 100 คือเร่งเสียง)")}<input type="number" min="100" max="200" bind:value={draft.volume} /></label>
       <label>{t("อุปกรณ์เสียง")}<select bind:value={draft.device}>
         <option value="">{t("ค่าของ Windows")}</option>
         {#each devices as device}<option value={device.id}>{device.name}</option>{/each}
       </select></label>
       <label class="check"><input type="checkbox" bind:checked={draft.passthrough} />{t("ส่ง Dolby/DTS ไปเครื่องเสียงโดยตรง (passthrough)")}</label>
-      <label>{t("ถอดรหัสวิดีโอด้วยการ์ดจอ")}<select bind:value={draft.decoding}>
-        <option value="auto">{t("อัตโนมัติ")}</option><option value="on">{t("เปิด")}</option><option value="off">{t("ปิด")}</option>
-      </select></label>
     {:else if tab === "ซับ"}
       <label>{t("ภาษาซับที่ชอบ (เว้นว่าง = ปิดซับ)")}<input type="text" bind:value={draft.subtitle} /></label>
       <label>{t("ฟอนต์")}<input type="text" bind:value={draft.font} /></label>
@@ -153,7 +172,12 @@
       {/if}
       <label>{t("โมเดลถอดเสียง (เว้นว่าง = ตัวที่มากับแอป)")}<input type="text" bind:value={draft.whisper} /></label>
       <div class="load"><button onclick={pickWhisper}>{t("เลือกไฟล์โมเดล…")}</button></div>
-    {:else if tab === "เกี่ยวกับ"}
+    {:else if tab === "ปุ่มลัด"}
+      {#each shortcuts as [group, rows]}
+        <h3>{t(group)}</h3>
+        <dl>{#each rows as [keys, what]}<dt><kbd>{keys}</kbd></dt><dd>{t(what)}</dd>{/each}</dl>
+      {/each}
+    {:else}
       <h3>{t("VioPlay เวอร์ชัน {version}", { version })}</h3>
       {#if update.percent !== null}
         <p>{t("กำลังดาวน์โหลดเวอร์ชัน {version} … {n}%", { version: update.version ?? "", n: update.percent })}</p>
@@ -164,26 +188,29 @@
           <p class="notes">{notesFor(update.notes, i18n.lang)}</p>
         {/if}
       {/if}
-    {:else}
-      <label class="check"><input type="checkbox" bind:checked={associated} />{t("ใช้ VioPlay เปิดไฟล์วิดีโอ (mp4, mkv, avi, mov)")}</label>
-      <p class="hint">{t("หลังบันทึก เลือก VioPlay ใน ตั้งค่า Windows › แอป › แอปเริ่มต้น")}</p>
     {/if}
   </div>
   <div class="buttons">
     <button onclick={() => onClose(null)}>{t("ปิด")}</button>
-    <button class="main" onclick={save}>{t("บันทึก")}</button>
+    <button class="main" title="Ctrl + S" onclick={save}>{t("บันทึก")}</button>
   </div>
 </div>
 
 <style>
-  /* one height for every tab, so that changing tab moves nothing; only the page scrolls */
-  .panel { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 380px; height: min(560px, 90vh);
-           box-sizing: border-box; display: flex; flex-direction: column; gap: 12px; padding: 16px 20px; border-radius: 20px;
-           background: rgba(20, 18, 40, 0.96); color-scheme: dark; }
-  .tabs { display: flex; gap: 4px; }
-  .tabs button { flex: 1; padding: 8px 4px; background: transparent; opacity: 0.7; }
-  .tabs button.on { background: #3a365a; opacity: 1; }
-  .page { flex: 1; min-height: 0; overflow-y: auto; padding-right: 8px; scrollbar-width: thin; scrollbar-color: #3a365a transparent; }
+  /* one size for every section, so that changing it moves nothing; only the page scrolls */
+  .panel { position: fixed; z-index: 4; top: calc(50% + var(--top, 32px) / 2); left: 50%; transform: translate(-50%, -50%);
+           width: min(640px, 94vw); height: min(520px, calc(100vh - var(--top, 32px) - 24px)); box-sizing: border-box;
+           display: grid; grid-template-columns: 150px 1fr; grid-template-rows: minmax(0, 1fr) auto; gap: 12px 16px; padding: 16px;
+           border-radius: 20px; background: rgba(20, 18, 40, 0.98); box-shadow: 0 12px 40px #000a; color-scheme: dark; }
+  .sections { grid-row: 1 / 3; display: flex; flex-direction: column; gap: 2px; overflow-y: auto; border-right: 1px solid #ffffff1a; padding-right: 12px; }
+  .sections button { text-align: left; padding: 7px 12px; border-radius: 10px; background: transparent; opacity: 0.7; }
+  .sections button:hover { opacity: 1; }
+  .sections button.on { background: #3a365a; opacity: 1; }
+  .page { min-height: 0; overflow-y: auto; padding-right: 8px; scrollbar-width: thin; scrollbar-color: #3a365a transparent; }
+  h2 { margin: 0 0 12px; font-size: 17px; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 0 0 16px; font-size: 13px; }
+  dd { margin: 0; }
+  kbd { padding: 1px 7px; border-radius: 6px; background: #26223f; font: inherit; white-space: nowrap; }
   label { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; }
   label.check { flex-direction: row; align-items: center; gap: 8px; }
   input[type="text"], input[type="number"] { border: 0; border-radius: 10px; padding: 8px; color: #fff; background: #26223f; }

@@ -155,7 +155,7 @@
 </div>
 
 <style>
-  .room { position: fixed; inset: 0; display: flex; flex-direction: column; padding: 0 32px; background: #12101f; color-scheme: dark; }
+  .room { position: fixed; inset: var(--top, 32px) 0 0; display: flex; flex-direction: column; padding: 0 32px; background: #12101f; color-scheme: dark; }
   .hidden { visibility: hidden; }
   header { display: flex; align-items: center; gap: 12px; padding: 12px 0; }
   h2 { margin: 0; font-size: 17px; font-weight: 600; }

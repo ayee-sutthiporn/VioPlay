@@ -35,6 +35,16 @@
     if (managing) managing = false;
     else openKey = null;
   }
+  /** The first page: every category, from the top. */
+  export function home() {
+    managing = false;
+    menu = null;
+    subtitling = null;
+    openKey = null;
+    filter = null;
+    for (const key in scrolled) delete scrolled[key];
+    scroller.scrollTop = 0;
+  }
   function manage(action: () => unknown) {
     managing = false;
     action();
@@ -129,7 +139,7 @@
 
 <div class={["library", { hidden }]}>
   <header>
-    <span class="logo"><span class="mark">{@html logo}</span><span>Vio<b>Play</b></span></span>
+    <span class="logo"><button title={t("กลับหน้าหลัก")} onclick={home}><span class="mark">{@html logo}</span><span>Vio<b>Play</b></span></button></span>
     <button onclick={pickFolder}><Icon name="folder" size={18} />{t("เลือกโฟลเดอร์")}</button>
     <button class="main-action" onclick={onOpenFile}><Icon name="film" size={18} />{t("เปิดไฟล์")}</button>
     <button class="icon-only" title={t("สแกนใหม่")} aria-label={t("สแกนใหม่")} onclick={reload}><Icon name="refresh" size={20} /></button>
@@ -189,12 +199,13 @@
 </div>
 
 <style>
-  .library { position: fixed; inset: 0; display: flex; flex-direction: column; padding: 0 32px; background: #12101f; color-scheme: dark; }
+  .library { position: fixed; inset: var(--top, 32px) 0 0; display: flex; flex-direction: column; padding: 0 32px; background: #12101f; color-scheme: dark; }
   /* hidden, not removed: the page stays where it was scrolled to */
   .hidden { visibility: hidden; }
   header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 0; }
   .logo { flex: 1; display: inline-flex; align-items: center; gap: 10px; font-size: 21px; font-weight: 700; letter-spacing: -0.01em; }
   .logo b { color: #a48dff; }
+  header .logo button, header .logo button:hover { gap: 10px; height: auto; padding: 0; background: transparent; font-weight: inherit; letter-spacing: inherit; }
   .mark { width: 30px; height: 30px; }
   .mark :global(svg) { display: block; width: 100%; height: 100%; }
   button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 0; color: #fff; background: transparent; cursor: pointer; }

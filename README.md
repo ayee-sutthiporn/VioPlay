@@ -22,7 +22,8 @@ A video player and film library for Windows, built with Rust, Tauri 2, Svelte 5 
 
 ### Player
 
-- Plays `mp4`, `mkv`, `avi` and `mov` through libVLC, with resume, auto-play of the next episode and a playlist
+- Plays `mp4`, `mkv`, `avi` and `mov` through libVLC, with a playlist; the next episode starts as soon as one ends
+- Remembers volume, mute, speed, aspect ratio and whether subtitles are off, and carries on where you left a film (or starts over, as you prefer)
 - Audio and subtitle tracks, playback speed, aspect ratio, picture and audio modes, HDR to SDR
 - Subtitle appearance, audio output device, passthrough, hardware decoding, volume up to 200%
 - Thumbnail preview while pointing at the seek bar
@@ -44,7 +45,7 @@ The main page shows the videos in one folder and its sub-folders as cards. Brows
 
 ### Languages
 
-The interface follows the Windows display language (English for any language other than Thai or Chinese), or the one chosen under Settings › Playback. Installations from before 0.3.0 stay in Thai until changed.
+The interface follows the Windows display language (English for any language other than Thai or Chinese), or the one chosen under Settings › General. Installations from before 0.3.0 stay in Thai until changed.
 
 ### AI subtitles (into Thai)
 
@@ -88,15 +89,20 @@ They work with both the English and the Thai keyboard layout.
 | Horizontal mouse wheel | Seek forward / back |
 | `M` | Mute |
 | `Home` | Back to the start |
-| `F` or double-click | Full screen (`Esc` to leave) |
+| `Enter`, `F` or double-click | Full screen (`Esc` to leave) |
 | `Esc` (windowed) | Back to the library |
 | `Backspace` | Leave a series page |
 | `A` / `S` | Next audio / subtitle track |
 | `G` / `H` | Subtitles 100 ms earlier / later |
 | `J` / `K` | Audio 100 ms earlier / later |
+| `[` / `]` / `\` | Speed down / up / normal |
+| `V` | Next aspect ratio |
+| `P` / `L` | Picture and sound / playlist |
 | `Ctrl` + `O` | Open a file |
+| `Ctrl` + `,` | Settings; `Ctrl` + `1` to `7` opens one section |
+| `Ctrl` + `S` | Save the settings |
 
-Drag the picture to move the window. Drop a video to open it, or a `.srt` / `.ass` while watching to use it.
+Drag the title bar or the picture to move the window; click the logo to go back to the first page. Drop a video to open it, or a `.srt` / `.ass` while watching to use it.
 
 ## Data
 

@@ -3,7 +3,6 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 
 const SAVE_EVERY_MS: u64 = 10_000;
-const NEXT_AFTER_MS: u64 = 10_000;
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -52,7 +51,6 @@ pub struct Snapshot {
     pub subtitles: Vec<Track>,
     pub subtitle_id: i32,
     pub playlist: Vec<Item>,
-    pub next_in_seconds: Option<u64>,
     pub save: bool,
     pub max_volume: u8,
     pub aspect: String,
@@ -77,7 +75,6 @@ pub struct Player<E: Engine> {
     chosen_from: (usize, usize),
     audio_id: Option<i32>,
     subtitle_id: i32,
-    next_at: Option<u64>,
     ended: bool,
     saved_at: u64,
     delays: (i64, i64),
@@ -94,7 +91,7 @@ impl<E: Engine> Player<E> {
         prefs.clamp();
         Player {
             engine, settings, prefs, history, files: Vec::new(), current: None, chosen_from: (0, 0),
-            audio_id: None, subtitle_id: -1, next_at: None, ended: false, saved_at: 0, delays: (0, 0), added: false,
+            audio_id: None, subtitle_id: -1, ended: false, saved_at: 0, delays: (0, 0), added: false,
             subtitle_store: None, ai_last: false,
         }
     }
@@ -114,7 +111,6 @@ impl<E: Engine> Player<E> {
         self.chosen_from = (0, 0);
         self.audio_id = None;
         self.subtitle_id = -1;
-        self.next_at = None;
         self.ended = false;
         self.engine.set_aspect(&self.prefs.aspect);
         self.engine.set_adjust(self.prefs.adjust);
@@ -183,7 +179,6 @@ impl<E: Engine> Player<E> {
 
     pub fn add_subtitle(&mut self, file: &Path) {
         if self.current.is_some() {
-            self.cancel_next();
             self.prefs.subtitles_on = Some(true);
             self.added = true;
             self.engine.add_subtitle(file);
@@ -200,7 +195,6 @@ impl<E: Engine> Player<E> {
     }
 
     pub fn toggle(&mut self) {
-        self.cancel_next();
         match self.engine.status().state {
             State::Playing => self.engine.set_paused(true),
             State::Paused => self.engine.set_paused(false),
@@ -214,7 +208,6 @@ impl<E: Engine> Player<E> {
     }
 
     pub fn seek_to(&mut self, ms: i64) {
-        self.cancel_next();
         let length = self.engine.status().length_ms;
         self.engine.seek(if length > 0 { ms.clamp(0, length) } else { ms.max(0) });
     }
@@ -225,7 +218,6 @@ impl<E: Engine> Player<E> {
     }
 
     pub fn set_volume(&mut self, percent: i32) {
-        self.cancel_next();
         self.prefs.volume = percent.clamp(0, self.settings.max_volume as i32) as u8;
         self.prefs.muted = false;
         self.engine.set_volume(self.prefs.volume, false);
@@ -240,20 +232,17 @@ impl<E: Engine> Player<E> {
     }
 
     pub fn toggle_mute(&mut self) {
-        self.cancel_next();
         self.prefs.muted = !self.prefs.muted;
         self.engine.set_volume(self.prefs.volume, self.prefs.muted);
     }
 
     pub fn set_rate(&mut self, rate: f32) {
-        self.cancel_next();
         self.prefs.rate = rate;
         self.prefs.clamp();
         self.engine.set_rate(self.prefs.rate);
     }
 
     pub fn select_audio(&mut self, id: i32) {
-        self.cancel_next();
         if let Some(track) = self.engine.audio_tracks().into_iter().find(|t| t.id == id) {
             self.prefs.audio_language = track.language;
             self.audio_id = Some(id);
@@ -262,7 +251,6 @@ impl<E: Engine> Player<E> {
     }
 
     pub fn select_subtitle(&mut self, id: i32) {
-        self.cancel_next();
         self.prefs.subtitles_on = Some(id >= 0);
         if let Some(track) = self.engine.subtitle_tracks().into_iter().find(|t| t.id == id) {
             self.prefs.subtitle_language = track.language;
@@ -283,10 +271,6 @@ impl<E: Engine> Player<E> {
         usize::try_from(index).ok().and_then(|i| self.files.get(i)).cloned()
     }
 
-    pub fn cancel_next(&mut self) {
-        self.next_at = None;
-    }
-
     pub fn remember(&mut self) {
         let status = self.engine.status();
         if let Some(path) = &self.current {
@@ -302,7 +286,6 @@ impl<E: Engine> Player<E> {
         self.engine.stop();
         self.current = None;
         self.files.clear();
-        self.next_at = None;
     }
 
     fn apply_tracks(&mut self) {
@@ -361,14 +344,9 @@ impl<E: Engine> Player<E> {
                 self.history.record(path, status.length_ms, status.length_ms);
             }
             save = true;
-            if self.settings.auto_next && self.neighbour(1).is_some() {
-                self.next_at = Some(now_ms + NEXT_AFTER_MS);
+            if self.settings.auto_next {
+                self.step(1, now_ms); // nothing happens after the last one
             }
-        }
-
-        if self.next_at.is_some_and(|at| now_ms >= at) {
-            self.next_at = None;
-            self.step(1, now_ms);
         }
 
         Snapshot {
@@ -387,7 +365,6 @@ impl<E: Engine> Player<E> {
                 name: playlist::title(f),
                 current: Some(f) == self.current.as_ref(),
             }).collect(),
-            next_in_seconds: self.next_at.map(|at| at.saturating_sub(now_ms).div_ceil(1000)),
             save,
             max_volume: self.settings.max_volume,
             aspect: self.prefs.aspect.clone(),
@@ -520,21 +497,21 @@ mod tests {
     }
 
     #[test]
-    fn the_next_episode_starts_after_ten_seconds_unless_cancelled() {
-        let (_dir, a, _) = folder();
+    fn the_next_episode_starts_at_once() {
+        let (_dir, a, b) = folder();
         let mut p = player();
         p.open(&a, 0);
         p.engine.state = Some(State::Ended);
-        assert_eq!(p.tick(1_000).next_in_seconds, Some(10));
-        assert_eq!(p.tick(6_000).next_in_seconds, Some(5));
-        p.tick(11_000);
+        p.engine.calls.clear();
+        assert!(p.tick(1_000).save);
         assert!(p.engine.calls.iter().any(|c| c.starts_with("open E2.mp4")));
+        assert_eq!(p.current(), Some(b.as_path()));
 
-        p.open(&a, 20_000);
+        p.settings.auto_next = false;
+        p.open(&a, 2_000);
         p.engine.state = Some(State::Ended);
-        p.tick(21_000);
-        p.cancel_next();
-        assert_eq!(p.tick(40_000).next_in_seconds, None);
+        p.tick(3_000);
+        assert_eq!(p.current(), Some(a.as_path()));
     }
 
     #[test]
