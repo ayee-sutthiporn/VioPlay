@@ -19,10 +19,10 @@ struct Document {
     categories: Vec<Rule>,
 }
 
-const HEADER: &str = "// หมวดหนังของ VioPlay — แก้แล้วกด \"โหลดหมวดใหม่\" ในหน้าหลัก (ไฟล์หนังและโฟลเดอร์ไม่ถูกแตะ)
-// name   ชื่อหมวด (ลำดับในไฟล์นี้ = ลำดับบนหน้าหลัก)
-// match  คำที่ถ้ามีใน path (นับจากโฟลเดอร์หลัก) หรือชื่อเรื่อง จะเข้าหมวดนี้ หมวดที่อยู่บนชนะ
-// hidden true = ไม่แสดงในหน้า \"ทั้งหมด\" (กดปุ่มหมวดเพื่อดู)
+const HEADER: &str = "// VioPlay categories — after editing, press \"Reload categories\" on the main page (no file or folder is touched)
+// name   the category (the order here is the order on the main page)
+// match  text that, found in the path below the main folder or in the title, puts a video here; the first rule wins
+// hidden true = left out of \"All\" (press the category to see it)
 ";
 
 pub fn load(path: &Path) -> Result<Vec<Rule>, String> {

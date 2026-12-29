@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { setLanguage, t } from "./lib/i18n.svelte";
   import { onMount } from "svelte";
   import { listen } from "@tauri-apps/api/event";
   import { open } from "@tauri-apps/plugin-dialog";
@@ -17,13 +18,14 @@
 
   let view = $state<Snapshot>(empty);
   let settings = $state<Settings>({
-    seek_step_seconds: 5, audio_languages: ["tha", "eng"], subtitle_languages: ["tha"], auto_resume: true, auto_next: true,
+    language: "auto", seek_step_seconds: 5, audio_languages: ["tha", "eng"], subtitle_languages: ["tha"], auto_resume: true, auto_next: true,
     max_volume: 100, hardware_decoding: "auto", subtitle_font: "Leelawadee UI", subtitle_size: 100, subtitle_color: "#FFFFFF",
     subtitle_outline_color: "#000000", subtitle_outline: 2, subtitle_margin: 40, audio_device: null, passthrough: false,
     ai_enabled: false, ai_endpoint: "http://localhost:11434", ai_model: null,
     translator: "ollama", subtitle_ollama_model: null, subtitle_claude_model: "sonnet", whisper_model: null,
   });
   let showSettings = $state(false);
+  $effect(() => setLanguage(settings.language));
   let showPicture = $state(false);
   let barHeight = $state(0);
   let menu = $state<{ x: number; y: number } | null>(null);
@@ -91,7 +93,7 @@
   }
 
   async function pickFile() {
-    const path = await open({ filters: [{ name: "วิดีโอ", extensions: ["mp4", "mkv", "avi", "mov"] }] });
+    const path = await open({ filters: [{ name: t("วิดีโอ"), extensions: ["mp4", "mkv", "avi", "mov"] }] });
     if (typeof path === "string") play(path);
   }
 
@@ -142,7 +144,7 @@
     } else if (command === "delay_subtitle" || command === "delay_audio") {
       send(command, args);
       const ms = (command === "delay_subtitle" ? view.subtitle_delay_ms : view.audio_delay_ms) + (args.ms as number);
-      shifted = `${command === "delay_subtitle" ? "ซับ" : "เสียง"} ${ms > 0 ? "+" : ""}${ms} ms`;
+      shifted = `${t(command === "delay_subtitle" ? "ซับ" : "เสียง")} ${ms > 0 ? "+" : ""}${ms} ms`;
       clearTimeout(shiftedTimer);
       shiftedTimer = setTimeout(() => (shifted = null), 1500);
     } else send(command, args);
@@ -202,14 +204,14 @@
   <div class={["picture", { idle: !visible }]} role="presentation" onpointerdown={down} onpointermove={move}
        ondblclick={() => send("toggle_fullscreen")} oncontextmenu={(e) => (menu = { x: e.clientX, y: e.clientY })}></div>
 
-  {#if message}<div class="notice">{message}</div>
-  {:else if view.state === "idle"}<div class="notice">ลากไฟล์วิดีโอมาวาง หรือกด Ctrl + O</div>{/if}
+  {#if message}<div class="notice">{t(message)}</div>
+  {:else if view.state === "idle"}<div class="notice">{t("ลากไฟล์วิดีโอมาวาง หรือกด Ctrl + O")}</div>{/if}
 
   {#if view.next_in_seconds !== null}
     <div class="next">
-      กำลังเล่นตอนถัดไปใน {view.next_in_seconds} วินาที
-      <button onclick={() => send("step", { offset: 1 })}>เล่นเลย</button>
-      <button onclick={() => send("cancel_next")}>ยกเลิก</button>
+      {t("กำลังเล่นตอนถัดไปใน {n} วินาที", { n: view.next_in_seconds })}
+      <button onclick={() => send("step", { offset: 1 })}>{t("เล่นเลย")}</button>
+      <button onclick={() => send("cancel_next")}>{t("ยกเลิก")}</button>
     </div>
   {/if}
 
@@ -222,7 +224,7 @@
   {#if shifted}<div class="notice">{shifted}</div>{/if}
   {#if showPicture}<PicturePanel {view} onClose={() => (showPicture = false)} />{/if}
 
-  {#if visible}<button class="home" title="กลับหน้าหลัก" onclick={toLibrary}><Icon name="left" size={18} />หน้าหลัก</button>{/if}
+  {#if visible}<button class="home" title={t("กลับหน้าหลัก")} onclick={toLibrary}><Icon name="left" size={18} />{t("หน้าหลัก")}</button>{/if}
 {/if}
 
 {#if menu && screen === "player"}
@@ -235,7 +237,7 @@
 {#if secret}
   <SecretRoom bind:this={room} hidden={screen !== "secret"} onPlay={play} onLeave={leaveSecret} />
 {/if}
-{#if screen === "library" && startupError}<div class="notice">{startupError}</div>{/if}
+{#if screen === "library" && startupError}<div class="notice">{t(startupError)}</div>{/if}
 
 {#if showSettings}
   <SettingsPanel {settings} onClose={(saved) => { if (saved) settings = saved; showSettings = false; }} />
@@ -244,7 +246,7 @@
 <UpdateBanner hidden={screen !== "library"} />
 
 <style>
-  :global(body) { color: #fff; font: 14px/1.5 "Noto Sans Thai Variable", "Segoe UI", sans-serif; overflow: hidden; user-select: none;
+  :global(body) { color: #fff; font: 14px/1.5 "Noto Sans Thai Variable", "Segoe UI", "Microsoft YaHei UI", sans-serif; overflow: hidden; user-select: none;
                  -webkit-font-smoothing: antialiased; }
   /* form controls do not take the page font by themselves */
   :global(button), :global(input), :global(select) { font-family: inherit; font-size: inherit; }

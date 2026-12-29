@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "./i18n.svelte";
   import { aspects, audioModes, pictureModes, rates, send, type Snapshot } from "./api";
 
   let { view, x, y, onClose, onPicture, onPlaylist, onOpen, onSettings, onHome }:
@@ -20,25 +21,25 @@
 
   const act = (command: string, args: Record<string, unknown> = {}) => () => send(command, args);
   const choices = (command: string, key: string, list: [string, string][], chosen: string): Row[] =>
-    list.map(([value, label]) => ({ label, checked: value === chosen, pick: act(command, { [key]: value }) }));
+    list.map(([value, label]) => ({ label: t(label), checked: value === chosen, pick: act(command, { [key]: value }) }));
 
   const rows = $derived<Row[]>([
-    { label: view.state === "playing" ? "หยุดชั่วคราว" : "เล่น", pick: act("toggle") },
-    { label: "เต็มจอ", checked: view.fullscreen, pick: act("toggle_fullscreen") },
-    { label: "ปิดเสียง", checked: view.muted, pick: act("toggle_mute") },
-    { label: "ตอนถัดไป", pick: act("step", { offset: 1 }) },
-    { label: "ตอนก่อนหน้า", pick: act("step", { offset: -1 }) },
-    { label: "แทร็กเสียง", rows: view.audio.map((t) => ({ label: t.label, checked: t.id === view.audio_id, pick: act("select_audio", { id: t.id }) })) },
-    { label: "คำบรรยาย", rows: [{ id: -1, label: "ปิดซับ" }, ...view.subtitles].map((t) => ({ label: t.label, checked: t.id === view.subtitle_id, pick: act("select_subtitle", { id: t.id }) })) },
-    { label: "ความเร็ว", rows: rates.map((r) => ({ label: `${r}×`, checked: r === view.rate, pick: act("set_rate", { rate: r }) })) },
-    { label: "อัตราส่วนภาพ", rows: choices("set_aspect", "aspect", aspects, view.aspect) },
-    { label: "โหมดภาพ", rows: choices("set_picture_mode", "mode", pictureModes, view.picture_mode) },
-    { label: "โหมดเสียง", rows: choices("set_audio_mode", "mode", audioModes, view.audio_mode) },
-    { label: "ปรับภาพและเสียง…", pick: onPicture },
-    { label: "รายการเล่น", checked: view.playlist_open, pick: onPlaylist },
-    { label: "เปิดไฟล์", pick: onOpen },
-    { label: "ตั้งค่า", pick: onSettings },
-    { label: "กลับหน้าหลัก", pick: onHome },
+    { label: t(view.state === "playing" ? "หยุดชั่วคราว" : "เล่น"), pick: act("toggle") },
+    { label: t("เต็มจอ"), checked: view.fullscreen, pick: act("toggle_fullscreen") },
+    { label: t("ปิดเสียง"), checked: view.muted, pick: act("toggle_mute") },
+    { label: t("ตอนถัดไป"), pick: act("step", { offset: 1 }) },
+    { label: t("ตอนก่อนหน้า"), pick: act("step", { offset: -1 }) },
+    { label: t("แทร็กเสียง"), rows: view.audio.map((track) => ({ label: t(track.label), checked: track.id === view.audio_id, pick: act("select_audio", { id: track.id }) })) },
+    { label: t("คำบรรยาย"), rows: [{ id: -1, label: t("ปิดซับ") }, ...view.subtitles].map((track) => ({ label: t(track.label), checked: track.id === view.subtitle_id, pick: act("select_subtitle", { id: track.id }) })) },
+    { label: t("ความเร็ว"), rows: rates.map((r) => ({ label: `${r}×`, checked: r === view.rate, pick: act("set_rate", { rate: r }) })) },
+    { label: t("อัตราส่วนภาพ"), rows: choices("set_aspect", "aspect", aspects, view.aspect) },
+    { label: t("โหมดภาพ"), rows: choices("set_picture_mode", "mode", pictureModes, view.picture_mode) },
+    { label: t("โหมดเสียง"), rows: choices("set_audio_mode", "mode", audioModes, view.audio_mode) },
+    { label: t("ปรับภาพและเสียง…"), pick: onPicture },
+    { label: t("รายการเล่น"), checked: view.playlist_open, pick: onPlaylist },
+    { label: t("เปิดไฟล์"), pick: onOpen },
+    { label: t("ตั้งค่า"), pick: onSettings },
+    { label: t("กลับหน้าหลัก"), pick: onHome },
   ]);
   const sub = $derived(rows.find((r) => r.label === open?.label)?.rows);
 
@@ -67,7 +68,7 @@
   <div class="menu sub" role="menu" bind:offsetWidth={subWidth} bind:offsetHeight={subHeight} style:left="{subLeft}px" style:top="{subTop}px">
     {#each sub as row}
       <button role="menuitem" onclick={(e) => choose(row, e)}>{@render line(row)}</button>
-    {:else}<p>ไม่มีแทร็ก</p>{/each}
+    {:else}<p>{t("ไม่มีแทร็ก")}</p>{/each}
   </div>
 {/if}
 

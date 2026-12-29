@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "./i18n.svelte";
   import { clock } from "./api";
   import Icon from "./Icon.svelte";
   import Thumb from "./Thumb.svelte";
@@ -25,8 +26,8 @@
     {/each}
   </div>
   {#if slide}
-    <button class="arrow left" title="เลื่อนซ้าย" onclick={() => move(-1)}><Icon name="left" /></button>
-    <button class="arrow right" title="เลื่อนขวา" onclick={() => move(1)}><Icon name="right" /></button>
+    <button class="arrow left" title={t("เลื่อนซ้าย")} onclick={() => move(-1)}><Icon name="left" /></button>
+    <button class="arrow right" title={t("เลื่อนขวา")} onclick={() => move(1)}><Icon name="right" /></button>
   {/if}
 </div>
 

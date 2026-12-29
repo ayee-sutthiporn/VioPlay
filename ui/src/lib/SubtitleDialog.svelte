@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "./i18n.svelte";
   import { onMount } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import { send } from "./api";
@@ -19,7 +20,7 @@
     }
   }
   async function pick() {
-    const file = await open({ filters: [{ name: "ซับ", extensions: ["srt", "ass"] }] });
+    const file = await open({ filters: [{ name: t("ซับ"), extensions: ["srt", "ass"] }] });
     if (typeof file === "string") start(`file:${file}`);
   }
 </script>
@@ -27,15 +28,15 @@
 <svelte:window onkeydown={(e) => e.code === "Escape" && onClose()} />
 <div class="shade" role="presentation" onpointerdown={onClose}></div>
 <div class="box">
-  <b>ทำซับไทย: {title}</b>
-  <span>ทำจากอะไร (แปลซับที่มี หรือฟังจากเสียง)</span>
-  {#if problem}<p>{problem}</p>{/if}
+  <b>{t("ทำซับไทย: {title}", { title })}</b>
+  <span>{t("ทำจากอะไร (แปลซับที่มี หรือฟังจากเสียง)")}</span>
+  {#if problem}<p>{t(problem)}</p>{/if}
   {#if sources}
-    {#each sources as source}<button onclick={() => start(source.id)}>{source.label}</button>{/each}
-    {#if !sources.length}<span>ไม่พบซับข้อความหรือเสียงในเรื่องนี้</span>{/if}
-  {:else if !problem}<span>กำลังดู…</span>{/if}
-  <button onclick={pick}>เลือกไฟล์ซับ…</button>
-  <button onclick={onClose}>ยกเลิก</button>
+    {#each sources as source}<button onclick={() => start(source.id)}>{t(source.label)}</button>{/each}
+    {#if !sources.length}<span>{t("ไม่พบซับข้อความหรือเสียงในเรื่องนี้")}</span>{/if}
+  {:else if !problem}<span>{t("กำลังดู…")}</span>{/if}
+  <button onclick={pick}>{t("เลือกไฟล์ซับ…")}</button>
+  <button onclick={onClose}>{t("ยกเลิก")}</button>
 </div>
 
 <style>

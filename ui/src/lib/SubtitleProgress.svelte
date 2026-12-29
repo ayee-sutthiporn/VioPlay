@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "./i18n.svelte";
   import { onMount, untrack } from "svelte";
   import { listen } from "@tauri-apps/api/event";
   import { send } from "./api";
@@ -28,12 +29,12 @@
 
 {#if job}
   <div class={["job", { low }]}>
-    {#if job.error}<span class="bad">{job.error}</span><button onclick={() => (job = null)}>ปิด</button>
-    {:else if job.finished}<span>ทำซับเสร็จแล้ว</span>
+    {#if job.error}<span class="bad">{t(job.error)}</span><button onclick={() => (job = null)}>{t("ปิด")}</button>
+    {:else if job.finished}<span>{t("ทำซับเสร็จแล้ว")}</span>
     {:else}
-      <span>{job.step === "listen" ? `กำลังฟังเสียง ${job.done}%` : job.total ? `กำลังแปลซับ ${job.done}/${job.total}` : "กำลังอ่านซับ…"}</span>
+      <span>{job.step === "listen" ? t("กำลังฟังเสียง {n}%", { n: job.done }) : job.total ? t("กำลังแปลซับ {done}/{total}", { done: job.done, total: job.total }) : t("กำลังอ่านซับ…")}</span>
       <progress value={job.done} max={job.total || 1}></progress>
-      <button onclick={() => send("subtitle_cancel")}>ยกเลิก</button>
+      <button onclick={() => send("subtitle_cancel")}>{t("ยกเลิก")}</button>
     {/if}
   </div>
 {/if}

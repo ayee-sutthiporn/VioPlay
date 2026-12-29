@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "./i18n.svelte";
   import { tick } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import { emptyPage, send, type Card, type Page } from "./api";
@@ -69,7 +70,7 @@
     key: card.series ? card.key : card.videos[0].path,
     video: card.videos[0].path,
     title: card.title,
-    note: card.series ? `${card.videos.length} ตอน` : "",
+    note: card.series ? t("{n} ตอน", { n: card.videos.length }) : "",
     progress: card.series ? card.progress.filter((p) => p >= 0.95).length / card.videos.length : card.progress[0],
     menu: (e: MouseEvent) =>
       (menu = { key: card.key, title: card.title, named: card.named, fileTitle: card.file_title, card, ...at(e),
@@ -106,7 +107,7 @@
     stop = false;
     if (!items.length) { problem = "ไม่มีการ์ดที่ต้องทำ"; return; }
     for (let done = 0; done < items.length && !stop; done += size) {
-      working = `${label} ${done}/${items.length}…`;
+      working = `${t(label)} ${done}/${items.length}…`;
       try {
         await send(command, { items: items.slice(done, done + size), ...args });
       } catch (e) {
@@ -129,10 +130,10 @@
 <div class={["library", { hidden }]}>
   <header>
     <span class="logo"><span class="mark">{@html logo}</span><span>Vio<b>Play</b></span></span>
-    <button onclick={pickFolder}><Icon name="folder" size={18} />เลือกโฟลเดอร์</button>
-    <button class="main-action" onclick={onOpenFile}><Icon name="film" size={18} />เปิดไฟล์</button>
-    <button class="icon-only" title="สแกนใหม่" aria-label="สแกนใหม่" onclick={reload}><Icon name="refresh" size={20} /></button>
-    <button class="icon-only" title="ตั้งค่า" aria-label="ตั้งค่า" onclick={onSettings}><Icon name="gear" size={20} /></button>
+    <button onclick={pickFolder}><Icon name="folder" size={18} />{t("เลือกโฟลเดอร์")}</button>
+    <button class="main-action" onclick={onOpenFile}><Icon name="film" size={18} />{t("เปิดไฟล์")}</button>
+    <button class="icon-only" title={t("สแกนใหม่")} aria-label={t("สแกนใหม่")} onclick={reload}><Icon name="refresh" size={20} /></button>
+    <button class="icon-only" title={t("ตั้งค่า")} aria-label={t("ตั้งค่า")} onclick={onSettings}><Icon name="gear" size={20} /></button>
   </header>
   <nav>
     <div class="tabs">
@@ -141,31 +142,31 @@
       {/each}
     </div>
     {#if working}
-      <span class="working">{working}</span><button class="stop" onclick={() => (stop = true)}>หยุด</button>
+      <span class="working">{working}</span><button class="stop" onclick={() => (stop = true)}>{t("หยุด")}</button>
     {/if}
     <div class="manage">
       <button aria-haspopup="menu" aria-expanded={managing} onclick={() => (managing = !managing)}>
-        จัดการหมวด<Icon name="down" size={14} />
+        {t("จัดการหมวด")}<Icon name="down" size={14} />
       </button>
       {#if managing}
         <div class="shade" role="presentation" onpointerdown={() => (managing = false)}></div>
         <div class="dropdown" role="menu">
-          <button role="menuitem" disabled={working !== null} onclick={() => manage(sortByAi)}>AI แยกหมวด</button>
-          <button role="menuitem" disabled={working !== null} onclick={() => manage(nameByAi)}>AI ตั้งชื่อ</button>
+          <button role="menuitem" disabled={working !== null} onclick={() => manage(sortByAi)}>{t("AI แยกหมวด")}</button>
+          <button role="menuitem" disabled={working !== null} onclick={() => manage(nameByAi)}>{t("AI ตั้งชื่อ")}</button>
           <hr />
-          <button role="menuitem" onclick={() => manage(editCategories)}><Icon name="edit" size={16} />แก้ไฟล์หมวด</button>
-          <button role="menuitem" onclick={() => manage(reload)}><Icon name="refresh" size={16} />โหลดหมวดใหม่</button>
+          <button role="menuitem" onclick={() => manage(editCategories)}><Icon name="edit" size={16} />{t("แก้ไฟล์หมวด")}</button>
+          <button role="menuitem" onclick={() => manage(reload)}><Icon name="refresh" size={16} />{t("โหลดหมวดใหม่")}</button>
         </div>
       {/if}
     </div>
   </nav>
-  {#if page.error}<p class="problem">{page.error}</p>{/if}
-  {#if problem}<p class="problem">{problem}</p>{/if}
+  {#if page.error}<p class="problem">{t(page.error)}</p>{/if}
+  {#if problem}<p class="problem">{t(problem)}</p>{/if}
 
   <div class="body">
     <main bind:this={scroller} class={{ hidden: series !== null }}>
-      {#if page.missing}<p class="empty">ไม่พบโฟลเดอร์หลัก กด "เลือกโฟลเดอร์"</p>
-      {:else if page.folder && page.cards.length === 0}<p class="empty">ยังไม่มีวิดีโอในโฟลเดอร์นี้</p>{/if}
+      {#if page.missing}<p class="empty">{t("ไม่พบโฟลเดอร์หลัก กด \"เลือกโฟลเดอร์\"")}</p>
+      {:else if page.folder && page.cards.length === 0}<p class="empty">{t("ยังไม่มีวิดีโอในโฟลเดอร์นี้")}</p>{/if}
       {#each sections(page.cards, filter) as section (section.title)}
         {#if section.title}<h2>{section.title}</h2>{/if}
         <Cards tiles={section.cards.map(tile)} {lengths} slide={section.title !== null} />
@@ -173,7 +174,7 @@
     </main>
     {#if series}
       <main>
-        <h2><button onclick={back}><Icon name="left" size={18} />กลับ</button> {series.title}</h2>
+        <h2><button onclick={back}><Icon name="left" size={18} />{t("กลับ")}</button> {series.title}</h2>
         <Cards tiles={episodes(series)} {lengths} slide={false} />
       </main>
     {/if}

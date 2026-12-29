@@ -2,9 +2,21 @@
 
 A video player and film library for Windows, built with Rust, Tauri 2, Svelte 5 and libVLC.
 
-> **The user interface is in Thai.** Menu names below are shown in Thai with an English translation.
+> The interface is available in **English, ไทย and 简体中文** from version 0.3.0; earlier installers are Thai only.
 
 **[Download the latest installer](https://github.com/ayee-sutthiporn/VioPlay-releases/releases/latest)** · Windows 10/11, 64-bit · installs for the current user, no administrator rights needed
+
+![The library, one row of cards per category](docs/screenshots/library.png)
+
+| Player | Settings |
+|---|---|
+| ![The player controls](docs/screenshots/player.png) | ![Settings, with the language list](docs/screenshots/settings.png) |
+
+| 简体中文 | ไทย |
+|---|---|
+| ![The library in Chinese](docs/screenshots/library-zh.png) | ![The library in Thai](docs/screenshots/library-th.png) |
+
+<sub>Sample clips generated for these pictures. The player picture is the app's controls laid over a frame of the clip.</sub>
 
 ## Features
 
@@ -30,21 +42,25 @@ The main page shows the videos in one folder and its sub-folders as cards. Brows
 { "categories": [ { "name": "Cartoons", "match": ["02_Anime"], "hidden": false } ] }
 ```
 
-### AI subtitles (Thai)
+### Languages
 
-Right-click a film and choose **ให้ AI ทำซับไทย** (make Thai subtitles with AI), from either:
+The interface follows the Windows display language (English for any language other than Thai or Chinese), or the one chosen under Settings › Playback. Installations from before 0.3.0 stay in Thai until changed.
+
+### AI subtitles (into Thai)
+
+Right-click a film and choose **Make Thai subtitles with AI**, from either:
 
 - **an existing subtitle**: a text track inside the file, or a `.srt` / `.ass` beside it
 - **the speech**: transcribed on your own GPU with [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (Vulkan). The audio is piped and never written to disk
 
-Translation is done by a local Ollama model, or by the Claude CLI, in which case the subtitle text is sent to Anthropic. This needs `ffmpeg` and `ffprobe`. The installer does not include a speech model: download one such as [`ggml-large-v3-turbo.bin`](https://huggingface.co/ggerganov/whisper.cpp) (about 1.6 GB) and select it under Settings › AI.
+The subtitles produced are always Thai, whatever the interface language. Translation is done by a local Ollama model, or by the Claude CLI, in which case the subtitle text is sent to Anthropic. This needs `ffmpeg` and `ffprobe`. The installer does not include a speech model: download one such as [`ggml-large-v3-turbo.bin`](https://huggingface.co/ggerganov/whisper.cpp) (about 1.6 GB) and select it under Settings › AI.
 
 ### Secret room
 
 A password-protected area for films you do not want on the main page.
 
 1. Press `Ctrl` + `Shift` + `H` and set a password
-2. Hold `Ctrl` + `Shift`, right-click a film and choose **ย้ายไปเก็บ** (put away)
+2. Hold `Ctrl` + `Shift`, right-click a film and choose **Put away**
 3. Press `Ctrl` + `Shift` + `H` to open the room, and again to lock it
 
 A film put away gets a random name, the first and last 8 MB of the file and its subtitles are encrypted (XChaCha20, keys sealed with X25519, password hashed with Argon2), and it is moved into a hidden `_vault` folder whose folder names are numbers. Taking it out restores it byte for byte to where it was.
@@ -58,7 +74,7 @@ A film put away gets a random name, the first and last 8 MB of the file and its 
 
 ## Updates
 
-The app checks [VioPlay-releases](https://github.com/ayee-sutthiporn/VioPlay-releases) when it starts, and from Settings › เกี่ยวกับ (About). It shows what changed and asks before installing. Only installers signed with the project's key are accepted.
+The app checks [VioPlay-releases](https://github.com/ayee-sutthiporn/VioPlay-releases) when it starts, and from Settings › About. It shows what changed and asks before installing. Only installers signed with the project's key are accepted.
 
 ## Keyboard shortcuts
 
@@ -116,7 +132,7 @@ Installer (needs [NSIS](https://nsis.sourceforge.io) and the Vulkan SDK):
 
 ### Releasing (maintainer)
 
-Write a `## x.y.z` section in `CHANGELOG.md` (users see this text when offered the update), run `scripts\release.ps1 x.y.z`, then commit the version change. The signing key is read from `%USERPROFILE%\.vioplay\update.key` and is not part of this repository; without it, installed copies will not accept updates. A fork needs its own key, public key and release repository (`src-tauri/tauri.conf.json`, `scripts/release.ps1`).
+Write a `## x.y.z` section in `CHANGELOG.md` (users see this text when offered the update; give it `### th`, `### en` and `### zh` parts, and each user sees their own language), run `scripts\release.ps1 x.y.z`, then commit the version change. The signing key is read from `%USERPROFILE%\.vioplay\update.key` and is not part of this repository; without it, installed copies will not accept updates. A fork needs its own key, public key and release repository (`src-tauri/tauri.conf.json`, `scripts/release.ps1`).
 
 ## Layout
 
@@ -128,6 +144,10 @@ Write a `## x.y.z` section in `CHANGELOG.md` (users see this text when offered t
 | `ui/` | Svelte pages |
 | `installer/`, `scripts/` | NSIS installer and release scripts |
 | `docs/` | Design notes (in Thai) |
+
+## License
+
+The VioPlay source code is under the [MIT License](LICENSE). The bundled software below keeps its own licences.
 
 ## Third-party software
 

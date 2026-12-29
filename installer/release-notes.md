@@ -1,6 +1,6 @@
 ## Install
 
-Download `VioPlay-Setup-*.exe` and run it. It installs for the current user; no administrator rights are needed. The user interface is in Thai.
+Download `VioPlay-Setup-*.exe` and run it. It installs for the current user; no administrator rights are needed. The interface is available in English, Thai and Simplified Chinese.
 
 ## Bundled software
 

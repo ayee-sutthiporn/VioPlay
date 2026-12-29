@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { i18n, notesFor, t } from "./i18n.svelte";
   import { onMount } from "svelte";
   import { checkUpdate, installUpdate, update } from "./update.svelte";
 
@@ -9,15 +10,15 @@
 
 {#if !hidden && update.version && !later}
   <div class="update" role="status">
-    <strong>มีเวอร์ชัน {update.version}</strong>
-    {#if update.notes}<div class="notes">{update.notes}</div>{/if}
+    <strong>{t("มีเวอร์ชัน {version}", { version: update.version })}</strong>
+    {#if update.notes}<div class="notes">{notesFor(update.notes, i18n.lang)}</div>{/if}
     <div class="row">
       {#if update.percent !== null}
-        <span>กำลังดาวน์โหลด … {update.percent}%</span>
+        <span>{t("กำลังดาวน์โหลด … {n}%", { n: update.percent })}</span>
       {:else}
         <span>{update.note}</span>
-        <button onclick={() => (later = true)}>ไว้ทีหลัง</button>
-        <button class="main" onclick={installUpdate}>อัปเดตเลย</button>
+        <button onclick={() => (later = true)}>{t("ไว้ทีหลัง")}</button>
+        <button class="main" onclick={installUpdate}>{t("อัปเดตเลย")}</button>
       {/if}
     </div>
   </div>

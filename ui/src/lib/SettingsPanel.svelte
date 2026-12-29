@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { i18n, notesFor, t } from "./i18n.svelte";
   import { onMount } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import { send, type Settings } from "./api";
@@ -7,6 +8,7 @@
   let { settings, onClose }: { settings: Settings; onClose: (saved: Settings | null) => void } = $props();
   // svelte-ignore state_referenced_locally
   let draft = $state({
+    language: settings.language,
     step: settings.seek_step_seconds,
     audio: settings.audio_languages.join(", "),
     subtitle: settings.subtitle_languages.join(", "),
@@ -35,16 +37,16 @@
   let models = $state<string[]>([]);
   let modelNote = $state("");
   async function loadModels() {
-    modelNote = "กำลังถาม Ollama…";
+    modelNote = t("กำลังถาม Ollama…");
     try {
       models = (await send("ai_models", { endpoint: draft.endpoint })) as string[];
-      modelNote = `พบ ${models.length} โมเดล`;
+      modelNote = t("พบ {n} โมเดล", { n: models.length });
     } catch (e) {
-      modelNote = String(e);
+      modelNote = t(String(e));
     }
   }
   async function pickWhisper() {
-    const file = await open({ filters: [{ name: "โมเดล whisper", extensions: ["bin"] }] });
+    const file = await open({ filters: [{ name: t("โมเดล whisper"), extensions: ["bin"] }] });
     if (typeof file === "string") draft.whisper = file;
   }
   let devices = $state<{ id: string; name: string }[]>([]);
@@ -62,6 +64,7 @@
 
   function save() {
     const saved: Settings = {
+      language: draft.language,
       seek_step_seconds: Math.min(120, Math.max(1, Math.round(draft.step) || 5)),
       audio_languages: languages(draft.audio),
       subtitle_languages: languages(draft.subtitle),
@@ -94,76 +97,81 @@
 <div class="panel">
   <div class="tabs" role="tablist">
     {#each tabs as name}
-      <button role="tab" aria-selected={tab === name} class={{ on: tab === name }} onclick={() => (tab = name)}>{name}</button>
+      <button role="tab" aria-selected={tab === name} class={{ on: tab === name }} onclick={() => (tab = name)}>{t(name)}</button>
     {/each}
   </div>
   <div class="page" role="tabpanel">
     {#if tab === "เล่นวิดีโอ"}
-      <label>ระยะข้ามด้วยปุ่มลูกศร (วินาที)<input type="number" min="1" max="120" bind:value={draft.step} /></label>
-      <label>ภาษาเสียงที่ชอบ (เรียงตามลำดับ)<input type="text" bind:value={draft.audio} /></label>
-      <label class="check"><input type="checkbox" bind:checked={draft.resume} />ดูต่อจากตำแหน่งเดิมอัตโนมัติ</label>
-      <label class="check"><input type="checkbox" bind:checked={draft.next} />เล่นตอนถัดไปอัตโนมัติ</label>
-      <label>ระดับเสียงสูงสุด (%, เกิน 100 คือเร่งเสียง)<input type="number" min="100" max="200" bind:value={draft.volume} /></label>
-      <label>อุปกรณ์เสียง<select bind:value={draft.device}>
-        <option value="">ค่าของ Windows</option>
+      <!-- named in every language, so it can be found in a page one cannot read -->
+      <label>Language · ภาษา · 语言<select bind:value={draft.language}>
+        <option value="auto">{t("ตามภาษาของ Windows")}</option>
+        <option value="th">{"ไทย"}</option><option value="en">English</option><option value="zh">简体中文</option>
+      </select></label>
+      <label>{t("ระยะข้ามด้วยปุ่มลูกศร (วินาที)")}<input type="number" min="1" max="120" bind:value={draft.step} /></label>
+      <label>{t("ภาษาเสียงที่ชอบ (เรียงตามลำดับ)")}<input type="text" bind:value={draft.audio} /></label>
+      <label class="check"><input type="checkbox" bind:checked={draft.resume} />{t("ดูต่อจากตำแหน่งเดิมอัตโนมัติ")}</label>
+      <label class="check"><input type="checkbox" bind:checked={draft.next} />{t("เล่นตอนถัดไปอัตโนมัติ")}</label>
+      <label>{t("ระดับเสียงสูงสุด (%, เกิน 100 คือเร่งเสียง)")}<input type="number" min="100" max="200" bind:value={draft.volume} /></label>
+      <label>{t("อุปกรณ์เสียง")}<select bind:value={draft.device}>
+        <option value="">{t("ค่าของ Windows")}</option>
         {#each devices as device}<option value={device.id}>{device.name}</option>{/each}
       </select></label>
-      <label class="check"><input type="checkbox" bind:checked={draft.passthrough} />ส่ง Dolby/DTS ไปเครื่องเสียงโดยตรง (passthrough)</label>
-      <label>ถอดรหัสวิดีโอด้วยการ์ดจอ<select bind:value={draft.decoding}>
-        <option value="auto">อัตโนมัติ</option><option value="on">เปิด</option><option value="off">ปิด</option>
+      <label class="check"><input type="checkbox" bind:checked={draft.passthrough} />{t("ส่ง Dolby/DTS ไปเครื่องเสียงโดยตรง (passthrough)")}</label>
+      <label>{t("ถอดรหัสวิดีโอด้วยการ์ดจอ")}<select bind:value={draft.decoding}>
+        <option value="auto">{t("อัตโนมัติ")}</option><option value="on">{t("เปิด")}</option><option value="off">{t("ปิด")}</option>
       </select></label>
     {:else if tab === "ซับ"}
-      <label>ภาษาซับที่ชอบ (เว้นว่าง = ปิดซับ)<input type="text" bind:value={draft.subtitle} /></label>
-      <label>ฟอนต์<input type="text" bind:value={draft.font} /></label>
-      <label>ขนาด (%)<input type="number" min="50" max="200" bind:value={draft.size} /></label>
-      <label class="check"><input type="color" bind:value={draft.color} />สีตัวอักษร</label>
-      <label class="check"><input type="color" bind:value={draft.outlineColor} />สีขอบ</label>
-      <label>ความหนาขอบ (0–6)<input type="number" min="0" max="6" bind:value={draft.outline} /></label>
-      <label>ระยะจากขอบล่าง (พิกเซล)<input type="number" min="0" max="300" bind:value={draft.margin} /></label>
+      <label>{t("ภาษาซับที่ชอบ (เว้นว่าง = ปิดซับ)")}<input type="text" bind:value={draft.subtitle} /></label>
+      <label>{t("ฟอนต์")}<input type="text" bind:value={draft.font} /></label>
+      <label>{t("ขนาด (%)")}<input type="number" min="50" max="200" bind:value={draft.size} /></label>
+      <label class="check"><input type="color" bind:value={draft.color} />{t("สีตัวอักษร")}</label>
+      <label class="check"><input type="color" bind:value={draft.outlineColor} />{t("สีขอบ")}</label>
+      <label>{t("ความหนาขอบ (0–6)")}<input type="number" min="0" max="6" bind:value={draft.outline} /></label>
+      <label>{t("ระยะจากขอบล่าง (พิกเซล)")}<input type="number" min="0" max="300" bind:value={draft.margin} /></label>
     {:else if tab === "AI"}
-      <h3>AI (Ollama ในเครื่องนี้)</h3>
-      <label class="check"><input type="checkbox" bind:checked={draft.ai} />ใช้ AI แยกหมวดและตั้งชื่อจากชื่อไฟล์</label>
-      <label>ที่อยู่ Ollama<input type="text" bind:value={draft.endpoint} /></label>
-      <label>โมเดล<input type="text" list="models" bind:value={draft.model} />
+      <h3>{t("AI (Ollama ในเครื่องนี้)")}</h3>
+      <label class="check"><input type="checkbox" bind:checked={draft.ai} />{t("ใช้ AI แยกหมวดและตั้งชื่อจากชื่อไฟล์")}</label>
+      <label>{t("ที่อยู่ Ollama")}<input type="text" bind:value={draft.endpoint} /></label>
+      <label>{t("โมเดล")}<input type="text" list="models" bind:value={draft.model} />
         <datalist id="models">{#each models as model}<option value={model}></option>{/each}</datalist></label>
-      <div class="load"><button onclick={loadModels}>โหลดรายชื่อโมเดล</button><span>{modelNote}</span></div>
+      <div class="load"><button onclick={loadModels}>{t("โหลดรายชื่อโมเดล")}</button><span>{modelNote}</span></div>
       {#if models.length}
-        <label>เลือกจากที่พบ<select bind:value={draft.model}>
+        <label>{t("เลือกจากที่พบ")}<select bind:value={draft.model}>
           {#each models as model}<option value={model}>{model}</option>{/each}
         </select></label>
       {/if}
-      <h3>ทำซับไทยด้วย AI</h3>
-      <label>ผู้แปล<select bind:value={draft.translator}>
-        <option value="ollama">Ollama (ในเครื่องนี้)</option>
+      <h3>{t("ทำซับไทยด้วย AI")}</h3>
+      <label>{t("ผู้แปล")}<select bind:value={draft.translator}>
+        <option value="ollama">{t("Ollama (ในเครื่องนี้)")}</option>
         <option value="claude">Claude CLI</option>
       </select></label>
       {#if draft.translator === "claude"}
-        <label>โมเดล Claude<input type="text" bind:value={draft.claude} /></label>
-        <p class="hint">ข้อความในซับจะถูกส่งไปที่ Anthropic และใช้โควตาบัญชีของคุณ ไม่ส่งชื่อไฟล์</p>
+        <label>{t("โมเดล Claude")}<input type="text" bind:value={draft.claude} /></label>
+        <p class="hint">{t("ข้อความในซับจะถูกส่งไปที่ Anthropic และใช้โควตาบัญชีของคุณ ไม่ส่งชื่อไฟล์")}</p>
       {:else}
-        <label>โมเดล Ollama สำหรับแปล<input type="text" list="models" bind:value={draft.ollama} /></label>
+        <label>{t("โมเดล Ollama สำหรับแปล")}<input type="text" list="models" bind:value={draft.ollama} /></label>
       {/if}
-      <label>โมเดลถอดเสียง (เว้นว่าง = ตัวที่มากับแอป)<input type="text" bind:value={draft.whisper} /></label>
-      <div class="load"><button onclick={pickWhisper}>เลือกไฟล์โมเดล…</button></div>
+      <label>{t("โมเดลถอดเสียง (เว้นว่าง = ตัวที่มากับแอป)")}<input type="text" bind:value={draft.whisper} /></label>
+      <div class="load"><button onclick={pickWhisper}>{t("เลือกไฟล์โมเดล…")}</button></div>
     {:else if tab === "เกี่ยวกับ"}
-      <h3>VioPlay เวอร์ชัน {version}</h3>
+      <h3>{t("VioPlay เวอร์ชัน {version}", { version })}</h3>
       {#if update.percent !== null}
-        <p>กำลังดาวน์โหลดเวอร์ชัน {update.version} … {update.percent}%</p>
+        <p>{t("กำลังดาวน์โหลดเวอร์ชัน {version} … {n}%", { version: update.version ?? "", n: update.percent })}</p>
       {:else}
-        <div class="load"><button onclick={() => checkUpdate(true)}>ตรวจหาอัปเดต</button><span>{update.note}</span></div>
+        <div class="load"><button onclick={() => checkUpdate(true)}>{t("ตรวจหาอัปเดต")}</button><span>{update.note}</span></div>
         {#if update.version}
-          <div class="load"><span>มีเวอร์ชัน {update.version}</span><button onclick={installUpdate}>อัปเดตเลย</button></div>
-          <p class="notes">{update.notes}</p>
+          <div class="load"><span>{t("มีเวอร์ชัน {version}", { version: update.version })}</span><button onclick={installUpdate}>{t("อัปเดตเลย")}</button></div>
+          <p class="notes">{notesFor(update.notes, i18n.lang)}</p>
         {/if}
       {/if}
     {:else}
-      <label class="check"><input type="checkbox" bind:checked={associated} />ใช้ VioPlay เปิดไฟล์วิดีโอ (mp4, mkv, avi, mov)</label>
-      <p class="hint">หลังบันทึก เลือก VioPlay ใน ตั้งค่า Windows › แอป › แอปเริ่มต้น</p>
+      <label class="check"><input type="checkbox" bind:checked={associated} />{t("ใช้ VioPlay เปิดไฟล์วิดีโอ (mp4, mkv, avi, mov)")}</label>
+      <p class="hint">{t("หลังบันทึก เลือก VioPlay ใน ตั้งค่า Windows › แอป › แอปเริ่มต้น")}</p>
     {/if}
   </div>
   <div class="buttons">
-    <button onclick={() => onClose(null)}>ปิด</button>
-    <button class="main" onclick={save}>บันทึก</button>
+    <button onclick={() => onClose(null)}>{t("ปิด")}</button>
+    <button class="main" onclick={save}>{t("บันทึก")}</button>
   </div>
 </div>
 

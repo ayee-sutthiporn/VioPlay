@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "./i18n.svelte";
   import { clock, rates, send, type Snapshot } from "./api";
   import Icon from "./Icon.svelte";
   import SeekBar from "./SeekBar.svelte";
@@ -20,34 +21,34 @@
     <span class="time">{clock(view.length_ms)}</span>
   </div>
   <div class="row">
-    <button title="ก่อนหน้า" onclick={(e) => { send("step", { offset: -1 }); release(e); }}><Icon name="backward" /></button>
-    <button class="main" title="เล่น / หยุด" onclick={(e) => { send("toggle"); release(e); }}>
+    <button title={t("ก่อนหน้า")} onclick={(e) => { send("step", { offset: -1 }); release(e); }}><Icon name="backward" /></button>
+    <button class="main" title={t("เล่น / หยุด")} onclick={(e) => { send("toggle"); release(e); }}>
       <Icon name={view.state === "playing" ? "pause" : "play"} />
     </button>
-    <button title="ถัดไป" onclick={(e) => { send("step", { offset: 1 }); release(e); }}><Icon name="forward" /></button>
-    <button title="ปิดเสียง" onclick={(e) => { send("toggle_mute"); release(e); }}><Icon name={view.muted ? "speaker-off" : "speaker"} /></button>
+    <button title={t("ถัดไป")} onclick={(e) => { send("step", { offset: 1 }); release(e); }}><Icon name="forward" /></button>
+    <button title={t("ปิดเสียง")} onclick={(e) => { send("toggle_mute"); release(e); }}><Icon name={view.muted ? "speaker-off" : "speaker"} /></button>
     <input class="volume" type="range" min="0" max={view.max_volume} value={view.volume} style:--fill="{(view.volume / view.max_volume) * 100}%"
            oninput={(e) => send("set_volume", { percent: value(e) })} onchange={release} />
     <span class="number">{view.volume}</span>
-    {#if view.hdr}<span class="hdr" title="ชื่อไฟล์บอกว่าอาจเป็น HDR">HDR</span>{/if}
+    {#if view.hdr}<span class="hdr" title={t("ชื่อไฟล์บอกว่าอาจเป็น HDR")}>HDR</span>{/if}
     <span class="title">{view.title}</span>
-    <select title="ความเร็ว" value={view.rate} onchange={(e) => { send("set_rate", { rate: value(e) }); release(e); }}>
+    <select title={t("ความเร็ว")} value={view.rate} onchange={(e) => { send("set_rate", { rate: value(e) }); release(e); }}>
       {#each rates as rate}<option value={rate}>{rate}×</option>{/each}
     </select>
     {#if view.audio.length > 1}
-      <select title="เสียง" value={view.audio_id} onchange={(e) => { send("select_audio", { id: value(e) }); release(e); }}>
-        {#each view.audio as track}<option value={track.id}>{track.label}</option>{/each}
+      <select title={t("เสียง")} value={view.audio_id} onchange={(e) => { send("select_audio", { id: value(e) }); release(e); }}>
+        {#each view.audio as track}<option value={track.id}>{t(track.label)}</option>{/each}
       </select>
     {/if}
-    <select title="คำบรรยาย" value={view.subtitle_id} onchange={(e) => { send("select_subtitle", { id: value(e) }); release(e); }}>
-      <option value={-1}>ปิดซับ</option>
-      {#each view.subtitles as track}<option value={track.id}>{track.label}</option>{/each}
+    <select title={t("คำบรรยาย")} value={view.subtitle_id} onchange={(e) => { send("select_subtitle", { id: value(e) }); release(e); }}>
+      <option value={-1}>{t("ปิดซับ")}</option>
+      {#each view.subtitles as track}<option value={track.id}>{t(track.label)}</option>{/each}
     </select>
-    <button title="เปิดไฟล์" onclick={(e) => { onOpen(); release(e); }}><Icon name="folder-open" /></button>
-    <button title="ปรับภาพและเสียง" onclick={(e) => { onPicture(); release(e); }}><Icon name="sliders" /></button>
-    <button title="รายการเล่น" onclick={(e) => { onPlaylist(); release(e); }}><Icon name="list" /></button>
-    <button title="ตั้งค่า" onclick={(e) => { onSettings(); release(e); }}><Icon name="settings" /></button>
-    <button title="เต็มจอ" onclick={(e) => { send("toggle_fullscreen"); release(e); }}><Icon name={view.fullscreen ? "shrink" : "expand"} /></button>
+    <button title={t("เปิดไฟล์")} onclick={(e) => { onOpen(); release(e); }}><Icon name="folder-open" /></button>
+    <button title={t("ปรับภาพและเสียง")} onclick={(e) => { onPicture(); release(e); }}><Icon name="sliders" /></button>
+    <button title={t("รายการเล่น")} onclick={(e) => { onPlaylist(); release(e); }}><Icon name="list" /></button>
+    <button title={t("ตั้งค่า")} onclick={(e) => { onSettings(); release(e); }}><Icon name="settings" /></button>
+    <button title={t("เต็มจอ")} onclick={(e) => { send("toggle_fullscreen"); release(e); }}><Icon name={view.fullscreen ? "shrink" : "expand"} /></button>
   </div>
 </div>
 

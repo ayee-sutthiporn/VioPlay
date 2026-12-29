@@ -1,8 +1,15 @@
 use serde::{Deserialize, Serialize};
 
+fn thai() -> String {
+    "th".into()
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    /// "auto" follows Windows, else "th", "en" or "zh". A file from before there was a choice stays Thai.
+    #[serde(default = "thai")]
+    pub language: String,
     pub seek_step_seconds: u32,
     pub audio_languages: Vec<String>,
     pub subtitle_languages: Vec<String>,
@@ -35,6 +42,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
+            language: "auto".into(),
             seek_step_seconds: 5,
             audio_languages: vec!["tha".into(), "eng".into()],
             subtitle_languages: vec!["tha".into()],
@@ -159,6 +167,15 @@ impl Prefs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_from_before_there_were_languages_stay_thai_and_new_ones_follow_windows() {
+        let old: Settings = serde_json::from_str(r#"{"seek_step_seconds":10}"#).unwrap();
+        assert_eq!(old.language, "th");
+        assert_eq!(Settings::default().language, "auto");
+        let chosen: Settings = serde_json::from_str(r#"{"language":"zh"}"#).unwrap();
+        assert_eq!(chosen.language, "zh");
+    }
 
     #[test]
     fn defaults_match_the_spec() {

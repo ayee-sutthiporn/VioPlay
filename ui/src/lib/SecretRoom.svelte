@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "./i18n.svelte";
   import { onMount } from "svelte";
   import { send, type Card } from "./api";
   import Cards, { type Tile } from "./Cards.svelte";
@@ -101,7 +102,7 @@
     key: card.key,
     video: card.videos[0].path,
     title: card.title,
-    note: card.series ? `${card.videos.length} ตอน` : "",
+    note: card.series ? t("{n} ตอน", { n: card.videos.length }) : "",
     progress: card.series ? card.progress.filter((p) => p >= 0.95).length / card.videos.length : card.progress[0],
     menu: (e) => (menu = { paths: card.videos.map((v) => v.path), x: e.clientX, y: e.clientY, title: card.title,
                            single: card.series ? null : card.videos[0].path }),
@@ -119,35 +120,35 @@
 
 <div class={["room", { hidden }]}>
   <header>
-    <button onclick={back}><Icon name="left" size={18} />{series ? "กลับ" : "หน้าหลัก"}</button>
+    <button onclick={back}><Icon name="left" size={18} />{t(series ? "กลับ" : "หน้าหลัก")}</button>
     {#if series}<h2>{series.title}</h2>{/if}
   </header>
   {#if gate && !gate.open}
     <form onsubmit={unlock}>
-      <b>{gate.password_set ? "ใส่รหัสผ่าน" : "ตั้งรหัสผ่าน"}</b>
+      <b>{t(gate.password_set ? "ใส่รหัสผ่าน" : "ตั้งรหัสผ่าน")}</b>
       <input type="password" autocomplete="off" bind:value={password} {@attach focus} />
-      {#if !gate.password_set}<input type="password" autocomplete="off" placeholder="พิมพ์อีกครั้ง" bind:value={again} />{/if}
-      {#if problem}<p class="problem">{problem}</p>{/if}
-      <button class="main" disabled={busy}>ตกลง</button>
+      {#if !gate.password_set}<input type="password" autocomplete="off" placeholder={t("พิมพ์อีกครั้ง")} bind:value={again} />{/if}
+      {#if problem}<p class="problem">{t(problem)}</p>{/if}
+      <button class="main" disabled={busy}>{t("ตกลง")}</button>
     </form>
   {:else if gate}
-    {#if problem}<p class="problem">{problem}</p>{/if}
+    {#if problem}<p class="problem">{t(problem)}</p>{/if}
     <main>
       {#if series}<Cards tiles={episodes(series)} {lengths} slide={false} />
       {:else if cards.length}<Cards tiles={cards.map(tile)} {lengths} slide={false} />
-      {:else}<p class="empty">ยังไม่มีอะไรเก็บไว้</p>{/if}
+      {:else}<p class="empty">{t("ยังไม่มีอะไรเก็บไว้")}</p>{/if}
     </main>
   {/if}
   {#if menu}
     <div class="shade" role="presentation" onpointerdown={() => (menu = null)}></div>
     <div class="menu" style:left="{Math.min(menu.x, window.innerWidth - 236)}px" style:top="{Math.min(menu.y, window.innerHeight - 190)}px">
       {#if menu.single}
-        <button onclick={() => { if (menu?.single) subtitling = { path: menu.single, title: menu.title }; menu = null; }}>ให้ AI ทำซับไทย</button>
-        {#if made}<button onclick={() => { send("subtitle_delete", { path: menu?.single }); menu = null; }}>ลบซับ AI</button>{/if}
+        <button onclick={() => { if (menu?.single) subtitling = { path: menu.single, title: menu.title }; menu = null; }}>{t("ให้ AI ทำซับไทย")}</button>
+        {#if made}<button onclick={() => { send("subtitle_delete", { path: menu?.single }); menu = null; }}>{t("ลบซับ AI")}</button>{/if}
       {/if}
-      {#if menu.paths.some(unencrypted)}<button onclick={() => menu && encrypt(menu.paths.filter(unencrypted))}>เข้ารหัส</button>{/if}
-      {#if menu.paths.some(outside)}<button onclick={() => menu && stow(menu.paths.filter(outside))}>ย้ายเข้าโฟลเดอร์ห้องลับ</button>{/if}
-      <button onclick={() => menu && takeOut(menu.paths)}>เอาออกจากที่เก็บ</button>
+      {#if menu.paths.some(unencrypted)}<button onclick={() => menu && encrypt(menu.paths.filter(unencrypted))}>{t("เข้ารหัส")}</button>{/if}
+      {#if menu.paths.some(outside)}<button onclick={() => menu && stow(menu.paths.filter(outside))}>{t("ย้ายเข้าโฟลเดอร์ห้องลับ")}</button>{/if}
+      <button onclick={() => menu && takeOut(menu.paths)}>{t("เอาออกจากที่เก็บ")}</button>
     </div>
   {/if}
   {#if subtitling}<SubtitleDialog {...subtitling} onClose={() => (subtitling = null)} />{/if}

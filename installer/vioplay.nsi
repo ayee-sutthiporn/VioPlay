@@ -55,7 +55,17 @@ FunctionEnd
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
+; the first is used when Windows speaks none of them
+!insertmacro MUI_LANGUAGE "English"
+!insertmacro MUI_LANGUAGE "SimpChinese"
 !insertmacro MUI_LANGUAGE "Thai"
+
+LangString DesktopIcon ${LANG_ENGLISH} "Desktop icon"
+LangString DesktopIcon ${LANG_SIMPCHINESE} "桌面快捷方式"
+LangString DesktopIcon ${LANG_THAI} "ไอคอนบนเดสก์ท็อป"
+LangString CloseFirst ${LANG_ENGLISH} "Close ${APP} first, then uninstall again"
+LangString CloseFirst ${LANG_SIMPCHINESE} "请先关闭 ${APP}，然后重新卸载"
+LangString CloseFirst ${LANG_THAI} "ปิด ${APP} ก่อน แล้วถอนการติดตั้งอีกครั้ง"
 
 Section "${APP}" Program
   SectionIn RO
@@ -89,7 +99,7 @@ Section "${APP}" Program
   WriteRegDWORD HKCU "${UNINSTALL}" "NoRepair" 1
 SectionEnd
 
-Section "ไอคอนบนเดสก์ท็อป" Desktop
+Section "$(DesktopIcon)" Desktop
   ; an update leaves a shortcut that was never wanted, or was thrown away, gone
   ${If} $Updating != "1"
   ${OrIf} ${FileExists} "$DESKTOP\${APP}.lnk"
@@ -128,7 +138,7 @@ Section "Uninstall"
   ClearErrors
   Delete "$INSTDIR\vioplay.exe"
   ${If} ${Errors}
-    MessageBox MB_ICONEXCLAMATION "ปิด ${APP} ก่อน แล้วถอนการติดตั้งอีกครั้ง" /SD IDOK
+    MessageBox MB_ICONEXCLAMATION "$(CloseFirst)" /SD IDOK
     Abort
   ${EndIf}
 

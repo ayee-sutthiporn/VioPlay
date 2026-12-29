@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "./i18n.svelte";
   import { aspects, audioModes, pictureModes, send, type Snapshot } from "./api";
 
   let { view, onClose }: { view: Snapshot; onClose: () => void } = $props();
@@ -19,26 +20,26 @@
 </script>
 
 {#snippet group(title: string, list: [string, string][], chosen: string, command: string, key: string)}
-  <h3>{title}</h3>
+  <h3>{t(title)}</h3>
   <div class="chips">
     {#each list as [value, label]}
-      <button class={{ chosen: value === chosen }} onclick={(e) => { send(command, { [key]: value }); release(e); }}>{label}</button>
+      <button class={{ chosen: value === chosen }} onclick={(e) => { send(command, { [key]: value }); release(e); }}>{t(label)}</button>
     {/each}
   </div>
 {/snippet}
 
 <div class="panel">
-  <header><b>ปรับภาพและเสียง</b><button onclick={onClose}>ปิด</button></header>
+  <header><b>{t("ปรับภาพและเสียง")}</b><button onclick={onClose}>{t("ปิด")}</button></header>
   {@render group("โหมดภาพ", pictureModes, view.picture_mode, "set_picture_mode", "mode")}
   {#each sliders as [label, min, max], i}
-    <label><span>{label}</span><input type="range" {min} {max} step="0.01" value={view.adjust[i]} oninput={(e) => slide(i, e)} onchange={release} />
+    <label><span>{t(label)}</span><input type="range" {min} {max} step="0.01" value={view.adjust[i]} oninput={(e) => slide(i, e)} onchange={release} />
       <span class="value">{view.adjust[i].toFixed(2)}</span></label>
   {/each}
   <label class="check"><input type="checkbox" checked={view.hdr_to_sdr}
-    onchange={(e) => { send("set_hdr_to_sdr", { on: e.currentTarget.checked }); release(e); }} />แปลง HDR เป็น SDR</label>
+    onchange={(e) => { send("set_hdr_to_sdr", { on: e.currentTarget.checked }); release(e); }} />{t("แปลง HDR เป็น SDR")}</label>
   {@render group("อัตราส่วนภาพ", aspects, view.aspect, "set_aspect", "aspect")}
   {@render group("โหมดเสียง", audioModes, view.audio_mode, "set_audio_mode", "mode")}
-  <button class="reset" onclick={reset}>คืนค่าเริ่มต้น</button>
+  <button class="reset" onclick={reset}>{t("คืนค่าเริ่มต้น")}</button>
 </div>
 
 <style>

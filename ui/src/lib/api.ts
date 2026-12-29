@@ -12,6 +12,7 @@ export interface Snapshot {
   hdr_to_sdr: boolean; hdr: boolean; subtitle_delay_ms: number; audio_delay_ms: number; chapters: number[];
 }
 export interface Settings {
+  language: string;
   seek_step_seconds: number; audio_languages: string[]; subtitle_languages: string[];
   auto_resume: boolean; auto_next: boolean; max_volume: number; hardware_decoding: string;
   subtitle_font: string; subtitle_size: number; subtitle_color: string; subtitle_outline_color: string;

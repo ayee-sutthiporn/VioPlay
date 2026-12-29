@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "./i18n.svelte";
   import { send, type Card } from "./api";
 
   export interface Target { key: string; title: string; named: boolean; fileTitle: string; card: Card | null; paths: string[]; offer: boolean; x: number; y: number }
@@ -36,28 +37,28 @@
 <div class="shade" role="presentation" onpointerdown={onClose}></div>
 {#if step === "rename" || step === "category"}
   <form class="box ask" onsubmit={submit}>
-    <b>{step === "rename" ? "เปลี่ยนชื่อ (เฉพาะในแอป)" : "หมวดใหม่"}</b>
+    <b>{t(step === "rename" ? "เปลี่ยนชื่อ (เฉพาะในแอป)" : "หมวดใหม่")}</b>
     <input type="text" bind:value={typed} {@attach focus} />
-    <div class="buttons"><button type="button" onclick={onClose}>ยกเลิก</button><button class="main">ตกลง</button></div>
+    <div class="buttons"><button type="button" onclick={onClose}>{t("ยกเลิก")}</button><button class="main">{t("ตกลง")}</button></div>
   </form>
 {:else}
   <div class="box menu" role="menu" bind:offsetHeight={height} style:left="{Math.min(target.x, window.innerWidth - 236)}px"
        style:top="{Math.max(4, Math.min(target.y, window.innerHeight - height - 4))}px">
     {#if step === "menu"}
-      <button onclick={() => ask("rename")}>เปลี่ยนชื่อ</button>
-      {#if target.card}<button onclick={() => { onAiName(); onClose(); }}>ให้ AI ตั้งชื่อ</button>{/if}
-      {#if single}<button onclick={() => { onSubtitle(); onClose(); }}>ให้ AI ทำซับไทย</button>{/if}
-      {#if single && made}<button onclick={() => { send("subtitle_delete", { path: single }); onClose(); }}>ลบซับ AI</button>{/if}
-      {#if target.named}<button onclick={() => store({ name: null })}>ใช้ชื่อเดิมของไฟล์</button>{/if}
-      {#if target.card}<button onclick={() => (step = "move")}>ย้ายไปหมวด ›</button>{/if}
-      {#if target.offer}<button onclick={() => { onPutAway(); onClose(); }}>ย้ายไปเก็บ</button>{/if}
+      <button onclick={() => ask("rename")}>{t("เปลี่ยนชื่อ")}</button>
+      {#if target.card}<button onclick={() => { onAiName(); onClose(); }}>{t("ให้ AI ตั้งชื่อ")}</button>{/if}
+      {#if single}<button onclick={() => { onSubtitle(); onClose(); }}>{t("ให้ AI ทำซับไทย")}</button>{/if}
+      {#if single && made}<button onclick={() => { send("subtitle_delete", { path: single }); onClose(); }}>{t("ลบซับ AI")}</button>{/if}
+      {#if target.named}<button onclick={() => store({ name: null })}>{t("ใช้ชื่อเดิมของไฟล์")}</button>{/if}
+      {#if target.card}<button onclick={() => (step = "move")}>{t("ย้ายไปหมวด ›")}</button>{/if}
+      {#if target.offer}<button onclick={() => { onPutAway(); onClose(); }}>{t("ย้ายไปเก็บ")}</button>{/if}
     {:else}
-      <button onclick={() => (step = "menu")}>‹ ย้ายไปหมวด</button>
+      <button onclick={() => (step = "menu")}>{t("‹ ย้ายไปหมวด")}</button>
       {#each categories as name}
         <button onclick={() => store({ category: name })}>{target.card?.category === name ? "✓ " : ""}{name}</button>
       {/each}
-      <button onclick={() => ask("category")}>+ หมวดใหม่…</button>
-      <button onclick={() => store({ category: null })}>อัตโนมัติ</button>
+      <button onclick={() => ask("category")}>{t("+ หมวดใหม่…")}</button>
+      <button onclick={() => store({ category: null })}>{t("อัตโนมัติ")}</button>
     {/if}
   </div>
 {/if}
