@@ -135,6 +135,18 @@ pub struct Groups {
     pub origin: Option<&'static str>,
     pub collection: Option<String>,
     pub keywords: Vec<String>,
+    /// Animated, whether a film or a show.
+    pub cartoon: bool,
+}
+
+/// Shows have genres of their own that are two of a film's in one; the page sorts both alike.
+fn parts(genre: u32) -> Vec<u32> {
+    match genre {
+        10759 => vec![28, 12],
+        10765 => vec![878, 14],
+        10768 => vec![10752],
+        other => vec![other],
+    }
 }
 
 const ANIMATION: u32 = 16;
@@ -147,8 +159,15 @@ pub fn groups(genres: &[u32], details: Option<&Details>, language: &str) -> Grou
         }
         ORIGINS.iter().find(|(code, _)| *code == d.language).map(|(_, names)| names[column(language)])
     });
+    let mut names = Vec::new();
+    for name in genres.iter().flat_map(|g| parts(*g)).filter_map(|g| genre_name(g, language)) {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
     Groups {
-        genres: genres.iter().filter_map(|g| genre_name(*g, language)).collect(),
+        genres: names,
+        cartoon: genres.contains(&ANIMATION),
         origin,
         collection: details.and_then(|d| d.collection.clone()),
         keywords: details.map(|d| d.keywords.clone()).unwrap_or_default(),
@@ -442,6 +461,14 @@ mod tests {
         assert_eq!(groups(&[16], Some(&show), "zh-CN").origin, Some("韩国"));
         assert_eq!(groups(&[18], Some(&Details { language: "xx".into(), ..Details::default() }), "en-US").origin, None);
         assert_eq!(groups(&[18, 1], None, "en-US"), Groups { genres: vec!["Drama"], ..Groups::default() });
+    }
+
+    #[test]
+    fn a_show_is_sorted_by_the_same_genres_as_a_film() {
+        let found = groups(&[10759, 28, 10765, 16], None, "en-US");
+        assert_eq!(found.genres, ["Action", "Adventure", "Science Fiction", "Fantasy", "Animation"]);
+        assert!(found.cartoon);
+        assert!(!groups(&[10768], None, "en-US").cartoon);
     }
 
     #[test]

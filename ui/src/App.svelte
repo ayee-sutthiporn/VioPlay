@@ -140,7 +140,7 @@
       showSettings = true;
       return;
     }
-    const typing = e.target instanceof HTMLInputElement && ["text", "number", "password"].includes(e.target.type);
+    const typing = e.target instanceof HTMLInputElement && ["text", "number", "password", "search"].includes(e.target.type);
     if (e.altKey || typing) return;
     if (showSettings) { // Space and the arrows belong to the form
       if (e.code === "Escape") showSettings = false;
@@ -155,6 +155,7 @@
     if (screen !== "player") {
       if (e.code === "Escape" || e.code === "Backspace") library.back();
       else if (e.ctrlKey && e.code === "KeyO") pickFile();
+      else if (e.ctrlKey && e.code === "KeyF") { e.preventDefault(); library.find(); }
       return;
     }
     // Enter on a button of a menu or a panel presses that button

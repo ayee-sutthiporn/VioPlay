@@ -46,7 +46,7 @@ The main page shows the videos of the folders you choose, and their sub-folders,
 
 ### Film information (TMDB, optional)
 
-Turn it on under Settings › General to see posters, year, score and summary. The tabs on the main page are then TMDB's genres, and a genre can be narrowed by a second genre, anime or country (from the original language), film collection or keyword. Your own categories are kept and come back when TMDB is turned off. **The titles and years of the films on the main page are then sent to [TMDB](https://www.themoviedb.org).** Films in the secret room and in hidden categories are never sent. Clicking a card then opens the film's page, with its summary, cast and director; the button on the card plays at once. A wrong match can be replaced or removed on that page. A build without its own key asks for yours.
+Turn it on under Settings › General to see posters, year, score and summary. The side menu then sorts the library into Movies, Series, Cartoons and Others, each narrowed by genre, country (from the original language), film collection or keyword. Your own categories are kept and come back when TMDB is turned off. **The titles and years of the films on the main page are then sent to [TMDB](https://www.themoviedb.org).** Films in the secret room and in hidden categories are never sent. Clicking a card then opens the film's page, with its summary, cast and director; the button on the card plays at once. A wrong match can be replaced or removed on that page. A build without its own key asks for yours.
 
 This product uses the TMDB API but is not endorsed or certified by TMDB.
 

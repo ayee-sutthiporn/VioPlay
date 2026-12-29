@@ -6,7 +6,8 @@
   import { open } from "@tauri-apps/plugin-dialog";
   import { emptyPage, send, type Card, type Page } from "./api";
   import { chips, sections } from "./sections";
-  import { subGroups, tmdbSections, tmdbTabs, type Groups, type Sub } from "./genres";
+  import { bigTabs, searched, subGroups, tmdbSections, type Groups, type Kind, type Known, type Picks } from "./genres";
+  import Sidebar from "./Sidebar.svelte";
   import Cards from "./Cards.svelte";
   import Icon from "./Icon.svelte";
   import CardMenu, { type Target } from "./CardMenu.svelte";
@@ -17,7 +18,10 @@
     { hidden: boolean; onPlay: (path: string) => void; onSettings: () => void; onOpenFile: () => void } = $props();
   let page = $state<Page>(emptyPage);
   let filter = $state<string | null>(null);
-  let narrow = $state<Sub | null>(null); // the sub-category pressed under a genre
+  let picks = $state<Picks>({}); // what is pressed under a big category
+  let query = $state(""); // the title typed in the search box
+  let box: HTMLInputElement;
+  let menuOpen = $state(localStorage.getItem("vioplay.sidebar") !== "closed");
   let openKey = $state<string | null>(null);
   let lengths = $state<Record<string, number | null>>({});
   let scroller: HTMLElement;
@@ -38,11 +42,18 @@
   const opened = $derived(page.cards.find((c) => keyOf(c) === openKey) ?? null);
   const detailed = $derived(paged && tmdb && opened !== null && !opened.hidden);
   const series = $derived(opened?.series && !detailed ? opened : null);
-  // with TMDB on its genres are the categories; the folders' own come back when it is off
-  const groupsOf = (card: Card) => films[keyOf(card)]?.groups;
-  const tabs = $derived(tmdb ? tmdbTabs(page.cards, groupsOf) : chips(page.cards));
-  const shelves = $derived(tmdb ? tmdbSections(page.cards, groupsOf, filter, narrow) : sections(page.cards, filter));
-  const subs = $derived(tmdb ? subGroups(page.cards, groupsOf, filter) : []);
+  // with TMDB on the categories are its own; the folders' come back when it is off
+  const knownOf = (card: Card): Known | undefined => {
+    const film = films[keyOf(card)];
+    return film?.groups ? { ...film.groups, tv: film.tv } : undefined;
+  };
+  const tabs = $derived(tmdb ? bigTabs(page.cards, knownOf)
+    : chips(page.cards).map(([label, value]) => ({ label, value, count: sections(page.cards, value).flatMap((s) => s.cards).length })));
+  const searching = $derived(query.trim() !== "");
+  const found = $derived(searching ? searched(page.cards, (c) => films[keyOf(c)]?.title, query) : []);
+  const shelves = $derived(searching ? [{ title: null, cards: found }]
+    : tmdb ? tmdbSections(page.cards, knownOf, filter, picks) : sections(page.cards, filter));
+  const subs = $derived(tmdb ? subGroups(page.cards, knownOf, filter, picks) : []);
 
   export async function reload() {
     page = (await send("get_library")) as Page;
@@ -52,10 +63,10 @@
     asking = readFilms();
   }
 
-  const pressed = (kind: Sub["kind"], name: string) => narrow?.kind === kind && narrow.name === name;
   function keepFilter() {
-    if (filter !== null && !tabs.some(([, f]) => f === filter)) filter = null;
-    if (narrow && !subs.some((g) => g.kind === narrow?.kind && g.items.some(([name]) => name === narrow?.name))) narrow = null;
+    if (filter !== null && !tabs.some((tab) => tab.value === filter)) { filter = null; picks = {}; }
+    for (const [kind, name] of Object.entries(picks))
+      if (!subs.some((g) => g.kind === kind && g.items.some(([item]) => item === name))) delete picks[kind as Kind];
   }
 
   // one at a time, each card filling in as its answer comes; hidden categories are not asked about
@@ -64,7 +75,7 @@
     const was = tmdb;
     tmdb = (await send("tmdb_ready")) as boolean;
     if (!tmdb) films = {};
-    if (was !== tmdb) { filter = null; narrow = null; }
+    if (was !== tmdb) { filter = null; picks = {}; }
     const language = tmdbLanguage(i18n.lang);
     for (const card of tmdb ? page.cards.filter((c) => !c.hidden) : []) {
       const key = keyOf(card);
@@ -123,9 +134,27 @@
     deleting = null;
     openKey = null;
     filter = null;
-    narrow = null;
+    picks = {};
+    query = "";
     for (const key in scrolled) delete scrolled[key];
     scroller.scrollTop = 0;
+  }
+  /** Ctrl+F. */
+  export function find() {
+    openKey = null;
+    box.focus();
+    box.select();
+  }
+  function pick(kind: Kind, name: string) {
+    query = "";
+    openKey = null;
+    if (picks[kind] === name) delete picks[kind];
+    else picks[kind] = name;
+    scroller.scrollTop = 0;
+  }
+  function toggleMenu() {
+    menuOpen = !menuOpen;
+    localStorage.setItem("vioplay.sidebar", menuOpen ? "open" : "closed");
   }
   function manage(action: () => unknown) {
     managing = false;
@@ -146,7 +175,8 @@
   async function choose(next: string | null) {
     scrolled[filter ?? "*"] = scroller.scrollTop;
     filter = next;
-    narrow = null;
+    picks = {};
+    query = "";
     openKey = null;
     await tick();
     scroller.scrollTop = scrolled[next ?? "*"] ?? 0;
@@ -249,11 +279,15 @@
 
 <div class={["library", { hidden }]}>
   <nav>
-    <div class="tabs">
-      {#each tabs as [name, value]}
-        <button class={{ chosen: filter === value }} onclick={() => choose(value)}>{name}</button>
-      {/each}
-    </div>
+    <button class="burger" title={t("หมวดหมู่")} aria-label={t("หมวดหมู่")} aria-expanded={menuOpen} onclick={toggleMenu}>
+      <Icon name="menu" size={20} />
+    </button>
+    <label class="search">
+      <Icon name="search" size={16} />
+      <input type="search" placeholder={t("ค้นหาชื่อเรื่อง")} aria-label={t("ค้นหาชื่อเรื่อง")} bind:this={box} bind:value={query}
+             oninput={() => (openKey = null)} onkeydown={(e) => e.code === "Escape" && ((query = ""), box.blur())} />
+    </label>
+    <span class="space"></span>
     {#if working}
       <span class="working">{working}</span><button class="stop" onclick={() => (stop = true)}>{t("หยุด")}</button>
     {/if}
@@ -279,28 +313,16 @@
       <button class="icon-only" title={t("ตั้งค่า")} aria-label={t("ตั้งค่า")} onclick={onSettings}><Icon name="gear" size={20} /></button>
     </header>
   </nav>
-  {#if subs.length}
-    <div class="subs">
-      {#each subs as group (group.kind)}
-        <div class="sub">
-          <span>{group.title}</span>
-          {#each group.items as [name, count] (name)}
-            <button aria-pressed={pressed(group.kind, name)} class={{ chosen: pressed(group.kind, name) }}
-                    onclick={() => (narrow = pressed(group.kind, name) ? null : { kind: group.kind, name })}>
-              {name} <small>{count}</small>
-            </button>
-          {/each}
-        </div>
-      {/each}
-    </div>
-  {/if}
   {#if page.error}<p class="problem">{t(page.error)}</p>{/if}
   {#if problem}<p class="problem">{t(problem)}</p>{/if}
   {#if page.missing.length}<p class="problem">{t("ไม่พบโฟลเดอร์ {list} (ต่อไดรฟ์แล้วหรือยัง)", { list: page.missing.join(", ") })}</p>{/if}
 
+  <div class="content">
+  {#if menuOpen}<Sidebar {tabs} chosen={searching ? undefined : filter} groups={subs} {picks} onChoose={choose} onPick={pick} />{/if}
   <div class="body">
     <main bind:this={scroller} class={{ hidden: series !== null || detailed }}>
       {#if page.folders.length && page.cards.length === 0}<p class="empty">{t("ยังไม่มีวิดีโอในโฟลเดอร์ที่เลือกไว้")}</p>{/if}
+      {#if searching}<h2>{t("ผลการค้นหา")} ({found.length})</h2>{/if}
       {#each shelves as section (section.title)}
         {#if section.title}<h2>{section.title}</h2>{/if}
         <Cards tiles={section.cards.map(tile)} {lengths} slide={section.title !== null} tall={tmdb} />
@@ -327,6 +349,7 @@
         <Cards tiles={episodes(series)} {lengths} slide={false} />
       </main>
     {/if}
+  </div>
   </div>
   {#if menu}
     <CardMenu target={menu} categories={page.categories} movable={!tmdb || (menu.card?.hidden ?? false)} onClose={() => (menu = null)} onChanged={reload}
@@ -358,17 +381,12 @@
   header button.icon-only { width: 34px; padding: 0; background: transparent; }
   header button.icon-only:hover { background: #26223f; }
   nav { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding-top: 10px; border-bottom: 1px solid #ffffff1a; }
-  .tabs { flex: 1; display: flex; flex-wrap: wrap; gap: 4px; }
-  .tabs button { padding: 8px 12px 10px; border-bottom: 2px solid transparent; margin-bottom: -1px; color: #b9b6cc; }
-  .tabs button:hover { color: #fff; }
-  .tabs button.chosen { border-bottom-color: #7c5cff; color: #fff; font-weight: 600; }
-  .subs { max-height: 30vh; overflow-y: auto; padding-top: 8px; font-size: 13px; }
-  .sub { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 6px; }
-  .sub span { min-width: 110px; color: #b9b6cc; }
-  .sub button { padding: 4px 12px; border-radius: 14px; background: #26223f; }
-  .sub button:hover { background: #332e54; }
-  .sub button.chosen { background: #7c5cff; }
-  .sub small { opacity: 0.6; }
+  .burger { width: 34px; height: 34px; border-radius: 8px; margin-bottom: 6px; }
+  .burger:hover { background: #26223f; }
+  .search { display: flex; flex: 0 1 320px; align-items: center; gap: 8px; height: 34px; margin-bottom: 6px; padding: 0 10px; border-radius: 8px; background: #26223f; }
+  .search input { flex: 1; min-width: 0; border: 0; outline: 0; color: #fff; background: transparent; }
+  .space { flex: 1; }
+  .content { display: flex; flex: 1; min-height: 0; }
   .working { font-size: 13px; opacity: 0.8; }
   .manage { position: relative; margin-bottom: 6px; }
   .shade { position: fixed; inset: 0; z-index: 1; }
@@ -377,7 +395,7 @@
   .dropdown button:hover:not(:disabled) { background: rgba(124, 92, 255, 0.45); }
   hr { margin: 6px 4px; border: 0; border-top: 1px solid #ffffff1a; }
   .body { position: relative; flex: 1; margin-top: 4px; }
-  main { position: absolute; inset: 0; overflow-y: auto; padding-bottom: 24px; }
+  main { position: absolute; inset: 0; overflow-y: auto; padding: 0 0 24px 14px; }
   h2 button { height: 34px; border-radius: 8px; padding: 0 14px; background: #26223f; }
   h2 { display: flex; align-items: center; gap: 10px; margin: 16px 0 12px; font-size: 17px; font-weight: 600; }
   .empty { margin-top: 20vh; text-align: center; opacity: 0.7; }
