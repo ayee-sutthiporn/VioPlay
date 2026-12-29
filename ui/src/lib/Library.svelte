@@ -6,6 +6,7 @@
   import { open } from "@tauri-apps/plugin-dialog";
   import { emptyPage, send, type Card, type Page } from "./api";
   import { chips, sections } from "./sections";
+  import { subGroups, tmdbSections, tmdbTabs, type Groups, type Sub } from "./genres";
   import Cards from "./Cards.svelte";
   import Icon from "./Icon.svelte";
   import CardMenu, { type Target } from "./CardMenu.svelte";
@@ -16,6 +17,7 @@
     { hidden: boolean; onPlay: (path: string) => void; onSettings: () => void; onOpenFile: () => void } = $props();
   let page = $state<Page>(emptyPage);
   let filter = $state<string | null>(null);
+  let narrow = $state<Sub | null>(null); // the sub-category pressed under a genre
   let openKey = $state<string | null>(null);
   let lengths = $state<Record<string, number | null>>({});
   let scroller: HTMLElement;
@@ -31,25 +33,38 @@
   let tmdb = $state(false); // turned on, and there is a key
   let looking = 0; // the round of questions under way
   let asking: Promise<void> = Promise.resolve();
-  let note = $state<string | null>(null);
   let paged = $state(false); // the card opened shows its own page, not just its episodes
   const keyOf = (card: Card) => (card.series ? card.key : card.videos[0].path);
   const opened = $derived(page.cards.find((c) => keyOf(c) === openKey) ?? null);
   const detailed = $derived(paged && tmdb && opened !== null && !opened.hidden);
   const series = $derived(opened?.series && !detailed ? opened : null);
+  // with TMDB on its genres are the categories; the folders' own come back when it is off
+  const groupsOf = (card: Card) => films[keyOf(card)]?.groups;
+  const tabs = $derived(tmdb ? tmdbTabs(page.cards, groupsOf) : chips(page.cards));
+  const shelves = $derived(tmdb ? tmdbSections(page.cards, groupsOf, filter, narrow) : sections(page.cards, filter));
+  const subs = $derived(tmdb ? subGroups(page.cards, groupsOf, filter) : []);
 
   export async function reload() {
     page = (await send("get_library")) as Page;
-    if (filter !== null && !chips(page.cards).some(([, f]) => f === filter)) filter = null;
+    // genres arrive with the films, so with TMDB on this waits for them
+    if (!tmdb) keepFilter();
     readLengths(page.cards.filter((c) => !c.series).map((c) => c.videos[0].path));
     asking = readFilms();
+  }
+
+  const pressed = (kind: Sub["kind"], name: string) => narrow?.kind === kind && narrow.name === name;
+  function keepFilter() {
+    if (filter !== null && !tabs.some(([, f]) => f === filter)) filter = null;
+    if (narrow && !subs.some((g) => g.kind === narrow?.kind && g.items.some(([name]) => name === narrow?.name))) narrow = null;
   }
 
   // one at a time, each card filling in as its answer comes; hidden categories are not asked about
   async function readFilms() {
     const round = ++looking;
+    const was = tmdb;
     tmdb = (await send("tmdb_ready")) as boolean;
     if (!tmdb) films = {};
+    if (was !== tmdb) { filter = null; narrow = null; }
     const language = tmdbLanguage(i18n.lang);
     for (const card of tmdb ? page.cards.filter((c) => !c.hidden) : []) {
       const key = keyOf(card);
@@ -63,6 +78,33 @@
         return;
       }
     }
+    // then what each is sorted by further, which takes a question of its own
+    for (const card of tmdb ? page.cards.filter((c) => !c.hidden) : []) {
+      const key = keyOf(card);
+      if (!films[key]) continue;
+      try {
+        const groups = (await send("film_groups", { card: key, language })) as Groups | null;
+        if (round !== looking) return;
+        if (groups && films[key]) films[key].groups = groups;
+      } catch (e) {
+        if (round === looking) problem = String(e);
+        return;
+      }
+    }
+    keepFilter();
+  }
+  /** The viewer picked the film: what it is sorted by is asked afresh. */
+  async function chosen(card: Card, film: Film | null) {
+    const key = keyOf(card);
+    films[key] = film;
+    if (!film) return keepFilter();
+    try {
+      const groups = (await send("film_groups", { card: key, language: tmdbLanguage(i18n.lang) })) as Groups | null;
+      if (groups && films[key]?.id === film.id) films[key]!.groups = groups;
+    } catch (e) {
+      problem = String(e);
+    }
+    keepFilter();
   }
   // the language decides what comes back
   $effect(() => {
@@ -76,12 +118,12 @@
   /** The first page: every category, from the top. */
   export function home() {
     managing = false;
-    note = null;
     menu = null;
     subtitling = null;
     deleting = null;
     openKey = null;
     filter = null;
+    narrow = null;
     for (const key in scrolled) delete scrolled[key];
     scroller.scrollTop = 0;
   }
@@ -102,29 +144,12 @@
   }
 
   async function choose(next: string | null) {
-    note = null;
     scrolled[filter ?? "*"] = scroller.scrollTop;
     filter = next;
+    narrow = null;
     openKey = null;
     await tick();
     scroller.scrollTop = scrolled[next ?? "*"] ?? 0;
-  }
-
-  /** Films with no category yet take their genre; folders, rules and the viewer's own choices stay. */
-  async function sortByGenre() {
-    if (working !== null) return;
-    problem = note = null;
-    working = t("กำลังจัดหมวดจาก TMDB…");
-    try {
-      await asking;
-      const cards = page.cards.filter((c) => c.category === null).map((c) => (c.series ? c.key : c.videos[0].path));
-      const sorted = (await send("sort_by_genre", { cards, language: tmdbLanguage(i18n.lang) })) as number;
-      note = sorted ? t("จัดหมวดแล้ว {n} เรื่อง", { n: sorted }) : t("ไม่มีเรื่องที่จัดหมวดได้ (ต้องยังไม่มีหมวด และ TMDB รู้จัก)");
-      await reload();
-    } catch (e) {
-      problem = String(e);
-    }
-    working = null;
   }
 
   async function addFolder() {
@@ -225,7 +250,7 @@
 <div class={["library", { hidden }]}>
   <nav>
     <div class="tabs">
-      {#each chips(page.cards) as [name, value]}
+      {#each tabs as [name, value]}
         <button class={{ chosen: filter === value }} onclick={() => choose(value)}>{name}</button>
       {/each}
     </div>
@@ -239,9 +264,8 @@
       {#if managing}
         <div class="shade" role="presentation" onpointerdown={() => (managing = false)}></div>
         <div class="dropdown" role="menu">
-          <button role="menuitem" disabled={working !== null} onclick={() => manage(sortByAi)}>{t("AI แยกหมวด")}</button>
+          {#if !tmdb}<button role="menuitem" disabled={working !== null} onclick={() => manage(sortByAi)}>{t("AI แยกหมวด")}</button>{/if}
           <button role="menuitem" disabled={working !== null} onclick={() => manage(nameByAi)}>{t("AI ตั้งชื่อ")}</button>
-          {#if tmdb}<button role="menuitem" disabled={working !== null} onclick={() => manage(sortByGenre)}>{t("จัดหมวดจาก TMDB")}</button>{/if}
           <hr />
           <button role="menuitem" onclick={() => manage(editCategories)}><Icon name="edit" size={16} />{t("แก้ไฟล์หมวด")}</button>
           <button role="menuitem" onclick={() => manage(reload)}><Icon name="refresh" size={16} />{t("โหลดหมวดใหม่")}</button>
@@ -255,15 +279,29 @@
       <button class="icon-only" title={t("ตั้งค่า")} aria-label={t("ตั้งค่า")} onclick={onSettings}><Icon name="gear" size={20} /></button>
     </header>
   </nav>
+  {#if subs.length}
+    <div class="subs">
+      {#each subs as group (group.kind)}
+        <div class="sub">
+          <span>{group.title}</span>
+          {#each group.items as [name, count] (name)}
+            <button aria-pressed={pressed(group.kind, name)} class={{ chosen: pressed(group.kind, name) }}
+                    onclick={() => (narrow = pressed(group.kind, name) ? null : { kind: group.kind, name })}>
+              {name} <small>{count}</small>
+            </button>
+          {/each}
+        </div>
+      {/each}
+    </div>
+  {/if}
   {#if page.error}<p class="problem">{t(page.error)}</p>{/if}
   {#if problem}<p class="problem">{t(problem)}</p>{/if}
-  {#if note}<p>{note}</p>{/if}
   {#if page.missing.length}<p class="problem">{t("ไม่พบโฟลเดอร์ {list} (ต่อไดรฟ์แล้วหรือยัง)", { list: page.missing.join(", ") })}</p>{/if}
 
   <div class="body">
     <main bind:this={scroller} class={{ hidden: series !== null || detailed }}>
       {#if page.folders.length && page.cards.length === 0}<p class="empty">{t("ยังไม่มีวิดีโอในโฟลเดอร์ที่เลือกไว้")}</p>{/if}
-      {#each sections(page.cards, filter) as section (section.title)}
+      {#each shelves as section (section.title)}
         {#if section.title}<h2>{section.title}</h2>{/if}
         <Cards tiles={section.cards.map(tile)} {lengths} slide={section.title !== null} tall={tmdb} />
       {/each}
@@ -276,7 +314,7 @@
         {/snippet}
         {#key keyOf(card)}
           <FilmPage card={keyOf(card)} title={card.title} series={card.series} film={films[keyOf(card)] ?? null} play={playLabel(card)}
-                    onPlay={() => playOf(card)} onBack={back} onChosen={(film) => (films[keyOf(card)] = film)}
+                    onPlay={() => playOf(card)} onBack={back} onChosen={(film) => chosen(card, film)}
                     episodes={card.series ? list : undefined} />
         {/key}
       </main>
@@ -291,7 +329,7 @@
     {/if}
   </div>
   {#if menu}
-    <CardMenu target={menu} categories={page.categories} onClose={() => (menu = null)} onChanged={reload}
+    <CardMenu target={menu} categories={page.categories} movable={!tmdb || (menu.card?.hidden ?? false)} onClose={() => (menu = null)} onChanged={reload}
               onPutAway={() => menu && putAway(menu.key, menu.paths)}
               onRemove={() => menu && removeFromList(menu.paths)}
               onDelete={() => menu && (deleting = { paths: menu.paths, title: menu.title })}
@@ -324,6 +362,13 @@
   .tabs button { padding: 8px 12px 10px; border-bottom: 2px solid transparent; margin-bottom: -1px; color: #b9b6cc; }
   .tabs button:hover { color: #fff; }
   .tabs button.chosen { border-bottom-color: #7c5cff; color: #fff; font-weight: 600; }
+  .subs { max-height: 30vh; overflow-y: auto; padding-top: 8px; font-size: 13px; }
+  .sub { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 6px; }
+  .sub span { min-width: 110px; color: #b9b6cc; }
+  .sub button { padding: 4px 12px; border-radius: 14px; background: #26223f; }
+  .sub button:hover { background: #332e54; }
+  .sub button.chosen { background: #7c5cff; }
+  .sub small { opacity: 0.6; }
   .working { font-size: 13px; opacity: 0.8; }
   .manage { position: relative; margin-bottom: 6px; }
   .shade { position: fixed; inset: 0; z-index: 1; }

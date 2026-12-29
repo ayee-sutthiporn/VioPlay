@@ -1,12 +1,12 @@
 //! Asks TMDB about the films on the main page, when the viewer turns that on. Only the title and year of a film are sent;
 //! nothing about a film in the secret room ever is.
 
-use crate::{library::{change_catalog, load_catalog, roots}, session::{data_folder, Session}};
+use crate::{library::roots, session::{data_folder, Session}};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::Serialize;
 use std::{fs, io::Read, path::{Path, PathBuf}, sync::Mutex, time::Duration};
 use tauri::State;
-use vioplay_core::{folders, secret, store, tmdb::{self, Cache, Details, Entry, Info, Person, Query}};
+use vioplay_core::{folders, secret, store, tmdb::{self, Cache, Details, Entry, Groups, Info, Person, Query}};
 
 // a test build asks a server of its own instead
 const API: &str = match option_env!("VIOPLAY_TMDB_BASE") {
@@ -33,6 +33,13 @@ pub struct View {
     info: Info,
     /// The poster for the card, as a data URL.
     picture: Option<String>,
+    /// What the main page sorts the card by, as far as it is known.
+    groups: Groups,
+}
+
+/// Details are kept by this; the number goes up when more is read from them.
+fn stamp(language: &str) -> String {
+    format!("2|{language}")
 }
 
 fn folder() -> PathBuf {
@@ -142,9 +149,24 @@ fn keep(card: &str, entry: Entry) {
     discard(change(|c| c.set(card, entry)));
 }
 
-fn view(info: Info) -> View {
+fn view(card: &str, info: Info, language: &str) -> View {
     let picture = info.poster.as_deref().and_then(|p| image(p, "w342"));
-    View { info, picture }
+    let cache: Cache = store::load(&cache_file());
+    let groups = tmdb::groups(&info.genres, cache.details(card, &stamp(language)), language);
+    View { info, picture, groups }
+}
+
+/// The details of a card already known; asked once a language.
+fn detailed(key: &str, card: &str, info: &Info, language: &str) -> Result<Details, String> {
+    let cache: Cache = store::load(&cache_file());
+    if let Some(kept) = cache.details(card, &stamp(language)) {
+        return Ok(kept.clone());
+    }
+    let url = tmdb::details_url(API, info.id, info.tv, language);
+    let text = get(&url, key)?.into_string().map_err(|_| NO_ANSWER)?;
+    let found = tmdb::details(&text, info.tv).ok_or(NO_ANSWER)?;
+    change(|c| c.keep_details(card, info.id, &stamp(language), found.clone()));
+    Ok(found)
 }
 
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
@@ -162,19 +184,31 @@ pub async fn film_info(
 ) -> Result<Option<View>, String> {
     let Some(key) = key(&session).filter(|_| allowed(&session, &card)) else { return Ok(None) };
     blocking(move || {
-        let Some(query) = tmdb::query(&title, series) else { return Ok(None) };
-        let asked = format!("2|{language}|{}|{}|{}", query.tv, query.year.unwrap_or(0), query.text);
+        let tries = tmdb::queries(&title, series);
+        let Some(query) = tries.first() else { return Ok(None) };
+        // the number goes up when the way of searching changes: what was not found is then asked again
+        let asked = format!("3|{language}|{}|{}|{}", query.tv, query.year.unwrap_or(0), query.text);
         let known = change(|c| c.known(&card, &asked));
         let info = match known {
             Some(info) => info,
             None => {
-                let found = tmdb::best(search(&key, &query, &language)?, query.year);
-                let info = found.map(|i| summarised(&key, &query, &language, i));
+                let mut info = None;
+                for attempt in &tries {
+                    let mut found = search(&key, attempt, &language)?;
+                    // a title cut short also names the films before it: only the year asked for will do
+                    if attempt.text != query.text {
+                        found.retain(|i| i.year == attempt.year);
+                    }
+                    info = tmdb::best(found, query.year).map(|i| summarised(&key, attempt, &language, i));
+                    if info.is_some() {
+                        break;
+                    }
+                }
                 keep(&card, Entry { info: info.clone(), by_hand: false, asked, details: None });
                 info
             }
         };
-        Ok(info.map(view))
+        Ok(info.map(|i| view(&card, i, &language)))
     })
     .await?
 }
@@ -195,44 +229,26 @@ pub async fn film_search(session: State<'_, Session>, text: String, tv: bool, la
 
 /// The viewer's choice, or that none fits (None). It is not asked about again.
 #[tauri::command]
-pub async fn film_choose(session: State<'_, Session>, card: String, info: Option<Info>) -> Result<Option<View>, String> {
+pub async fn film_choose(session: State<'_, Session>, card: String, info: Option<Info>, language: String) -> Result<Option<View>, String> {
     if key(&session).is_none() || !allowed(&session, &card) {
         return Ok(None);
     }
     blocking(move || {
         keep(&card, Entry { info: info.clone(), by_hand: true, asked: String::new(), details: None });
-        info.map(view)
+        info.map(|i| view(&card, i, &language))
     })
     .await
 }
 
-/// Gives each of these cards its leading genre as category, unless it has one the viewer chose. Only the app's own
-/// catalog changes. Returns how many were sorted.
+/// Everything a card is sorted by; None for a card TMDB does not know.
 #[tauri::command]
-pub async fn sort_by_genre(session: State<'_, Session>, cards: Vec<String>, language: String) -> Result<usize, String> {
-    if key(&session).is_none() {
-        return Ok(0);
-    }
-    let cards: Vec<String> = cards.into_iter().filter(|c| allowed(&session, c)).collect();
+pub async fn film_groups(session: State<'_, Session>, card: String, language: String) -> Result<Option<Groups>, String> {
+    let Some(key) = key(&session).filter(|_| allowed(&session, &card)) else { return Ok(None) };
     blocking(move || {
         let cache: Cache = store::load(&cache_file());
-        let catalog = load_catalog();
-        let found: Vec<(String, &str)> = cards
-            .into_iter()
-            .filter(|card| catalog.get(card).category.is_none())
-            .filter_map(|card| {
-                let name = cache.info(&card)?.genres.iter().find_map(|g| tmdb::genre_name(*g, &language))?;
-                Some((card, name))
-            })
-            .collect();
-        change_catalog(|c| {
-            for (card, name) in &found {
-                let mut entry = c.get(card);
-                entry.category = Some(name.to_string());
-                c.set(card, entry);
-            }
-        })?;
-        Ok(found.len())
+        let Some(info) = cache.info(&card) else { return Ok(None) };
+        let details = detailed(&key, &card, info, &language)?;
+        Ok(Some(tmdb::groups(&info.genres, Some(&details), &language)))
     })
     .await?
 }
@@ -252,16 +268,7 @@ pub async fn film_details(session: State<'_, Session>, card: String, language: S
     blocking(move || {
         let cache: Cache = store::load(&cache_file());
         let Some(info) = cache.info(&card) else { return Ok(None) };
-        let details: Details = match cache.details(&card, &language) {
-            Some(kept) => kept.clone(),
-            None => {
-                let url = tmdb::details_url(API, info.id, info.tv, &language);
-                let text = get(&url, &key)?.into_string().map_err(|_| NO_ANSWER)?;
-                let found = tmdb::details(&text, info.tv).ok_or(NO_ANSWER)?;
-                change(|c| c.keep_details(&card, info.id, &language, found.clone()));
-                found
-            }
-        };
+        let details = detailed(&key, &card, info, &language)?;
         let genres = details.genres.iter().filter_map(|g| tmdb::genre_name(*g, &language)).collect();
         Ok(Some(Page { runtime: details.runtime, genres, directors: details.directors, cast: details.cast }))
     })

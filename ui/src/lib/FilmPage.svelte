@@ -54,7 +54,7 @@
     }
   }
   async function choose(info: Film | null) {
-    onChosen((await send("film_choose", { card, info })) as Film | null);
+    onChosen((await send("film_choose", { card, info, language: tmdbLanguage(i18n.lang) })) as Film | null);
     correcting = false;
   }
 </script>

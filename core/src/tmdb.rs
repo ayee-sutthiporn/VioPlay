@@ -60,13 +60,33 @@ const GENRES: [(u32, [&str; 3]); 27] = [
     (10768, ["สงครามและการเมือง", "War & Politics", "战争政治"]),
 ];
 
-/// What a genre is called, in the language the app asks TMDB in.
-pub fn genre_name(id: u32, language: &str) -> Option<&'static str> {
-    let column = match language.get(..2) {
+const ANIME: [&str; 3] = ["อนิเมะ", "Anime", "日本动画"];
+/// By original language: the nearest TMDB says about where every title is from.
+const ORIGINS: [(&str, [&str; 3]); 11] = [
+    ("th", ["ไทย", "Thai", "泰国"]),
+    ("en", ["ฝรั่ง", "English", "英语"]),
+    ("ja", ["ญี่ปุ่น", "Japanese", "日本"]),
+    ("ko", ["เกาหลี", "Korean", "韩国"]),
+    ("zh", ["จีน", "Chinese", "华语"]),
+    ("cn", ["จีน", "Chinese", "华语"]),
+    ("hi", ["อินเดีย", "Indian", "印度"]),
+    ("fr", ["ฝรั่งเศส", "French", "法国"]),
+    ("es", ["สเปน", "Spanish", "西班牙语"]),
+    ("de", ["เยอรมัน", "German", "德国"]),
+    ("id", ["อินโดนีเซีย", "Indonesian", "印尼"]),
+];
+
+fn column(language: &str) -> usize {
+    match language.get(..2) {
         Some("th") => 0,
         Some("zh") => 2,
         _ => 1,
-    };
+    }
+}
+
+/// What a genre is called, in the language the app asks TMDB in.
+pub fn genre_name(id: u32, language: &str) -> Option<&'static str> {
+    let column = column(language);
     GENRES.iter().find(|(known, _)| *known == id).map(|(_, names)| names[column])
 }
 
@@ -97,11 +117,47 @@ pub struct Details {
     pub genres: Vec<u32>,
     pub directors: Vec<String>,
     pub cast: Vec<Person>,
+    /// The language it was made in, as TMDB writes it ("ja").
+    #[serde(default)]
+    pub language: String,
+    /// The set of films it is one of.
+    #[serde(default)]
+    pub collection: Option<String>,
+    #[serde(default)]
+    pub keywords: Vec<String>,
+}
+
+/// What the main page sorts one card by.
+#[derive(Debug, Default, PartialEq, Serialize)]
+pub struct Groups {
+    pub genres: Vec<&'static str>,
+    /// Anime, or the country whose language it was made in.
+    pub origin: Option<&'static str>,
+    pub collection: Option<String>,
+    pub keywords: Vec<String>,
+}
+
+const ANIMATION: u32 = 16;
+
+/// Without details only the genres are known.
+pub fn groups(genres: &[u32], details: Option<&Details>, language: &str) -> Groups {
+    let origin = details.and_then(|d| {
+        if d.language == "ja" && genres.contains(&ANIMATION) {
+            return Some(ANIME[column(language)]);
+        }
+        ORIGINS.iter().find(|(code, _)| *code == d.language).map(|(_, names)| names[column(language)])
+    });
+    Groups {
+        genres: genres.iter().filter_map(|g| genre_name(*g, language)).collect(),
+        origin,
+        collection: details.and_then(|d| d.collection.clone()),
+        keywords: details.map(|d| d.keywords.clone()).unwrap_or_default(),
+    }
 }
 
 pub fn details_url(base: &str, id: u64, tv: bool, language: &str) -> String {
     let (kind, credits) = if tv { ("tv", "aggregate_credits") } else { ("movie", "credits") };
-    format!("{base}/3/{kind}/{id}?language={language}&append_to_response={credits}")
+    format!("{base}/3/{kind}/{id}?language={language}&append_to_response={credits},keywords")
 }
 
 /// The answer about one film or show; None when it is not one.
@@ -131,6 +187,10 @@ pub fn details(json: &str, tv: bool) -> Option<Details> {
         genres: list(&value["genres"]).iter().filter_map(|g| number(&g["id"])).collect(),
         directors,
         cast,
+        language: text(&value["original_language"]).unwrap_or_default(),
+        collection: text(&value["belongs_to_collection"]["name"]),
+        // films and shows list them under different names
+        keywords: list(&value["keywords"][if tv { "results" } else { "keywords" }]).iter().filter_map(|k| text(&k["name"])).collect(),
     })
 }
 
@@ -170,6 +230,21 @@ pub fn query(name: &str, series: bool) -> Option<Query> {
     let text = text.replace(['(', ')'], " ").split_whitespace().collect::<Vec<_>>().join(" ");
     let text = text.trim_matches([' ', '-', ',']).to_string();
     (text.chars().count() > 1).then(|| Query { text, year: year.and_then(|(_, y)| y), tv })
+}
+
+/// What to try in turn until something is found.
+pub fn queries(name: &str, series: bool) -> Vec<Query> {
+    let Some(full) = query(name, series) else { return Vec::new() };
+    let again = |text: &str, year| Query { text: text.to_string(), year, tv: full.tv };
+    let mut tries = Vec::new();
+    if full.year.is_some() {
+        tries.push(again(&full.text, None));
+        if let Some((start, _)) = full.text.split_once(" - ") {
+            tries.push(again(start, full.year));
+        }
+    }
+    tries.insert(0, full);
+    tries
 }
 
 pub fn search_url(base: &str, query: &Query, language: &str) -> String {
@@ -309,6 +384,17 @@ mod tests {
     }
 
     #[test]
+    fn a_long_title_is_tried_again_shorter() {
+        let found = queries("[Movie] Paper Kite Monogatari - Umi no Uta-hen (2026) [JT]", false);
+        let tried: Vec<(&str, Option<u32>)> = found.iter().map(|q| (q.text.as_str(), q.year)).collect();
+        // the year in a file name may be another than TMDB's; a title cut short is only trusted with its year
+        assert_eq!(tried, [("Paper Kite Monogatari - Umi no Uta-hen", Some(2026)), ("Paper Kite Monogatari - Umi no Uta-hen", None),
+                           ("Paper Kite Monogatari", Some(2026))]);
+        assert_eq!(queries("Night - Day", false).len(), 1);
+        assert!(queries("1080p", false).is_empty());
+    }
+
+    #[test]
     fn the_search_address_carries_no_key_and_escapes_the_title() {
         let url = search_url("http://h", &Query { text: "A & B ก".into(), year: Some(2001), tv: false }, "th-TH");
         assert_eq!(url, "http://h/3/search/movie?query=A%20%26%20B%20%E0%B8%81&include_adult=false&language=th-TH&year=2001");
@@ -342,9 +428,26 @@ mod tests {
     }
 
     #[test]
+    fn reads_what_a_film_is_sorted_by() {
+        let film = details(r#"{"id":7,"original_language":"ja","belongs_to_collection":{"name":"Kite Collection"},
+            "keywords":{"keywords":[{"name":"isekai"},{"name":""}]}}"#, false).unwrap();
+        assert_eq!((film.language.as_str(), film.collection.as_deref()), ("ja", Some("Kite Collection")));
+        assert_eq!(film.keywords, ["isekai"]);
+        let show = details(r#"{"id":8,"original_language":"ko","keywords":{"results":[{"name":"time travel"}]}}"#, true).unwrap();
+        assert_eq!((show.collection.as_deref(), show.keywords.as_slice()), (None, &["time travel".to_string()][..]));
+        let found = groups(&[16, 35], Some(&film), "th-TH");
+        assert_eq!((found.genres.as_slice(), found.origin), (&["แอนิเมชัน", "ตลก"][..], Some("อนิเมะ")));
+        assert_eq!(found.collection.as_deref(), Some("Kite Collection"));
+        assert_eq!(groups(&[18], Some(&film), "en-US").origin, Some("Japanese"));
+        assert_eq!(groups(&[16], Some(&show), "zh-CN").origin, Some("韩国"));
+        assert_eq!(groups(&[18], Some(&Details { language: "xx".into(), ..Details::default() }), "en-US").origin, None);
+        assert_eq!(groups(&[18, 1], None, "en-US"), Groups { genres: vec!["Drama"], ..Groups::default() });
+    }
+
+    #[test]
     fn reads_the_cast_and_crew_of_films_and_shows() {
-        assert_eq!(details_url("http://h", 7, false, "th-TH"), "http://h/3/movie/7?language=th-TH&append_to_response=credits");
-        assert_eq!(details_url("http://h", 8, true, "en-US"), "http://h/3/tv/8?language=en-US&append_to_response=aggregate_credits");
+        assert_eq!(details_url("http://h", 7, false, "th-TH"), "http://h/3/movie/7?language=th-TH&append_to_response=credits,keywords");
+        assert_eq!(details_url("http://h", 8, true, "en-US"), "http://h/3/tv/8?language=en-US&append_to_response=aggregate_credits,keywords");
         let cast: Vec<String> = (0..20).map(|n| format!(r#"{{"name":"a{n}","character":"c{n}","profile_path":"/p{n}.jpg"}}"#)).collect();
         let film = format!(r#"{{"id":7,"runtime":101,"genres":[{{"id":18}}],"credits":{{"cast":[{}],
             "crew":[{{"name":"Dee","job":"Director"}},{{"name":"Pat","job":"Producer"}}]}}}}"#, cast.join(","));

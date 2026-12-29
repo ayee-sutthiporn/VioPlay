@@ -2,6 +2,19 @@
 
 แต่ละหัวข้อคือข้อความที่ผู้ใช้เห็นตอนแอปแจ้งว่ามีรุ่นใหม่ เขียนหัวข้อของรุ่นนั้นก่อนรัน `scripts\release.ps1` โดยแยก `### th` `### en` `### zh` แอปจะแสดงภาษาที่ผู้ใช้เลือก
 
+## 0.7.0
+### th
+- เมื่อเปิด TMDB หน้าแรกจัดหมวดตามแนวของ TMDB และกรองย่อยได้ตามแนวรอง ประเทศ/อนิเมะ ชุดภาค และคีย์เวิร์ด
+- หาข้อมูลหนังเจอมากขึ้น: ถ้าค้นด้วยชื่อเต็มไม่เจอ จะลองชื่อที่สั้นลง
+
+### en
+- With TMDB on, the main page is sorted by TMDB genre, narrowed by second genre, anime or country, collection and keyword
+- More films are found on TMDB: a long title that finds nothing is tried again shorter
+
+### zh
+- 开启 TMDB 后，首页按 TMDB 类型分类，可再按其他类型、地区或动画、系列和关键词筛选
+- 更容易匹配到影片信息：长片名搜不到时会用更短的名称再试
+
 ## 0.6.0
 ### th
 - หน้ารายละเอียดหนัง: โปสเตอร์ เรื่องย่อ นักแสดง ผู้กำกับ ความยาว และแนว (เมื่อเปิด TMDB)

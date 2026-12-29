@@ -4,8 +4,8 @@
 
   export interface Target { key: string; title: string; named: boolean; fileTitle: string; card: Card | null; paths: string[]; offer: boolean; x: number; y: number }
   // `card` is null for an episode inside a series: those can only be renamed
-  let { target, categories, onClose, onChanged, onAiName, onPutAway, onSubtitle, onRemove, onDelete, onInfo }:
-    { target: Target; categories: string[]; onClose: () => void; onChanged: () => void; onAiName: () => void; onPutAway: () => void; onSubtitle: () => void; onRemove: () => void; onDelete: () => void; onInfo: (() => void) | null } = $props();
+  let { target, categories, onClose, onChanged, onAiName, onPutAway, onSubtitle, onRemove, onDelete, onInfo, movable }:
+    { target: Target; categories: string[]; onClose: () => void; onChanged: () => void; onAiName: () => void; onPutAway: () => void; onSubtitle: () => void; onRemove: () => void; onDelete: () => void; onInfo: (() => void) | null; movable: boolean } = $props();
 
   let step = $state<"menu" | "move" | "rename" | "category">("menu");
   let typed = $state("");
@@ -51,7 +51,7 @@
       {#if single}<button onclick={() => { onSubtitle(); onClose(); }}>{t("ให้ AI ทำซับไทย")}</button>{/if}
       {#if single && made}<button onclick={() => { send("subtitle_delete", { path: single }); onClose(); }}>{t("ลบซับ AI")}</button>{/if}
       {#if target.named}<button onclick={() => store({ name: null })}>{t("ใช้ชื่อเดิมของไฟล์")}</button>{/if}
-      {#if target.card}<button onclick={() => (step = "move")}>{t("ย้ายไปหมวด ›")}</button>{/if}
+      {#if target.card && movable}<button onclick={() => (step = "move")}>{t("ย้ายไปหมวด ›")}</button>{/if}
       {#if target.offer}<button onclick={() => { onPutAway(); onClose(); }}>{t("ย้ายไปเก็บ")}</button>{/if}
       <hr />
       <button onclick={() => { onRemove(); onClose(); }}>{t("เอาออกจากรายการ")}</button>
