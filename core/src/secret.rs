@@ -242,12 +242,12 @@ fn hide_with(video: &Path, ai: Option<&Path>, lock: &Lock, block: u64) -> io::Re
             (file, real, keep)
         })
         .collect();
-    // ours is encrypted even when the others are shared with another film
+    // ours leaves the app's folder even when the others are shared with another film
     sources.extend(ai.map(|file| (file.to_path_buf(), ai_name, false)));
     let subtitles = sources
         .iter()
         .enumerate()
-        .map(|(n, (_, real, keep))| (if *keep { real.clone() } else { format!("{id}.{n}.{SUBTITLE_EXTENSION}") }, real.clone()))
+        .map(|(n, (_, real, _))| (format!("{id}.{n}.{SUBTITLE_EXTENSION}"), real.clone()))
         .collect();
     let meta = Meta::new(name, subtitles, block);
     let sealed = (|| {
@@ -263,7 +263,7 @@ fn hide_with(video: &Path, ai: Option<&Path>, lock: &Lock, block: u64) -> io::Re
     if let Err(error) = sealed {
         // a change that was written down but not finished stays where the room will find and finish it
         if vault::recover(&named).is_ok() && vault::trailer(&named).is_none() {
-            for (disk, _) in meta.subtitles.iter().filter(|(disk, real)| disk != real) {
+            for (disk, _) in &meta.subtitles {
                 let _ = fs::remove_file(named.with_file_name(disk));
             }
             if named != video {
@@ -272,8 +272,9 @@ fn hide_with(video: &Path, ai: Option<&Path>, lock: &Lock, block: u64) -> io::Re
         }
         return Err(error);
     }
-    for ((file, ..), (disk, real)) in sources.iter().zip(&meta.subtitles) {
-        if disk != real {
+    // one another film uses too stays for it: this film has taken a copy
+    for (file, _, keep) in &sources {
+        if !keep {
             fs::remove_file(file)?;
         }
     }
@@ -514,6 +515,8 @@ mod tests {
         assert!(lock.set("1234"));
         hide_with(&at("a.mp4"), None, &lock, 64).unwrap();
         assert_eq!(fs::read_to_string(at("a.srt")).unwrap(), "subtitle");
+        let carried = fs::read_dir(dir.path()).unwrap().filter(|e| e.as_ref().unwrap().path().extension().unwrap() == "vps").count();
+        assert_eq!(carried, 1, "the film takes a copy of its own");
         assert!(hide_with(&at("a.srt"), None, &lock, 64).is_err());
     }
 

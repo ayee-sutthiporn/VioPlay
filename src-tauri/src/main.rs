@@ -46,7 +46,7 @@ fn main() {
             session::delay_subtitle, session::delay_audio, session::set_aspect, session::set_picture_mode, session::set_adjust,
             session::set_audio_mode, session::add_subtitle, session::audio_devices, library::set_card, library::card_entry,
             secret::secret_state, secret::secret_unlock, secret::secret_lock, secret::secret_cards, secret::put_away,
-            secret::take_out, secret::encrypt, ai::ai_sort, ai::ai_name, ai::ai_models, association::association_state, association::set_association, subtitles::subtitle_sources, subtitles::subtitle_start, subtitles::subtitle_cancel,
+            secret::take_out, secret::encrypt, secret::stow_films, ai::ai_sort, ai::ai_name, ai::ai_models, association::association_state, association::set_association, subtitles::subtitle_sources, subtitles::subtitle_start, subtitles::subtitle_cancel,
             subtitles::subtitle_exists, subtitles::subtitle_delete
         ])
         .run(tauri::generate_context!())

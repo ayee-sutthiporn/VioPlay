@@ -20,6 +20,16 @@ pub fn existing(store: &Path, video: &Path) -> Option<PathBuf> {
     now(store, video).ok().filter(|p| p.is_file())
 }
 
+/// The film is somewhere else now: what was made for it follows.
+pub fn moved(store: &Path, from: &Path, to: &Path) -> io::Result<()> {
+    let size = fs::metadata(to)?.len();
+    let old = file(store, from, size);
+    if old.is_file() {
+        fs::rename(old, file(store, to, size))?;
+    }
+    Ok(())
+}
+
 /// The ones that went in beside a film when it was put away.
 fn carried(video: &Path) -> Vec<PathBuf> {
     secret::subtitles(video).unwrap_or_default().into_iter().filter(|f| is_ai(video, f)).collect()
@@ -86,5 +96,10 @@ mod tests {
         assert!(is_ai(&film, &saved) && !is_ai(&film, &dir.path().join("Film.th.srt")));
         std::fs::write(&film, "another film").unwrap();
         assert!(existing(&store, &film).is_none());
+        save(&store, &film, "three").unwrap();
+        let elsewhere = dir.path().join("Moved.mp4");
+        std::fs::rename(&film, &elsewhere).unwrap();
+        moved(&store, &film, &elsewhere).unwrap();
+        assert_eq!(text(&store, &elsewhere).unwrap(), "three");
     }
 }

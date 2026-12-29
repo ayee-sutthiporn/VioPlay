@@ -84,6 +84,19 @@
     reload();
   }
 
+  // put away before there was a hidden folder for them
+  const outside = (path: string) => !/[\\/]_vault[\\/]/i.test(path);
+  async function stow(paths: string[]) {
+    menu = null;
+    problem = null;
+    try {
+      await send("stow_films", { paths });
+    } catch (e) {
+      problem = String(e);
+    }
+    reload();
+  }
+
   const tile = (card: Card): Tile => ({
     key: card.key,
     video: card.videos[0].path,
@@ -127,12 +140,13 @@
   {/if}
   {#if menu}
     <div class="shade" role="presentation" onpointerdown={() => (menu = null)}></div>
-    <div class="menu" style:left="{Math.min(menu.x, window.innerWidth - 236)}px" style:top="{Math.min(menu.y, window.innerHeight - 150)}px">
+    <div class="menu" style:left="{Math.min(menu.x, window.innerWidth - 236)}px" style:top="{Math.min(menu.y, window.innerHeight - 190)}px">
       {#if menu.single}
         <button onclick={() => { if (menu?.single) subtitling = { path: menu.single, title: menu.title }; menu = null; }}>ให้ AI ทำซับไทย</button>
         {#if made}<button onclick={() => { send("subtitle_delete", { path: menu?.single }); menu = null; }}>ลบซับ AI</button>{/if}
       {/if}
       {#if menu.paths.some(unencrypted)}<button onclick={() => menu && encrypt(menu.paths.filter(unencrypted))}>เข้ารหัส</button>{/if}
+      {#if menu.paths.some(outside)}<button onclick={() => menu && stow(menu.paths.filter(outside))}>ย้ายเข้าโฟลเดอร์ห้องลับ</button>{/if}
       <button onclick={() => menu && takeOut(menu.paths)}>เอาออกจากที่เก็บ</button>
     </div>
   {/if}

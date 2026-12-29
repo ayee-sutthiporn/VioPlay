@@ -16,6 +16,7 @@ pub mod picture;
 pub mod pictures;
 pub mod association;
 pub mod secret;
+pub mod stow;
 pub mod vault;
 pub mod srt;
 pub mod translate;

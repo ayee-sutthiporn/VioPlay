@@ -10,7 +10,7 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 use tauri::State;
-use vioplay_core::{ai_subtitles, catalog::Entry, library, playlist, secret, store};
+use vioplay_core::{ai_subtitles, catalog::Entry, library, playlist, secret, store, stow};
 
 #[derive(Default)]
 pub struct Room(AtomicBool);
@@ -110,6 +110,18 @@ pub async fn secret_cards(room: State<'_, Room>, session: State<'_, Session>) ->
         .map_err(|e| e.to_string())
 }
 
+fn root(session: &Session) -> PathBuf {
+    main_folder(session.ask(|p| p.settings.main_folder.clone()).unwrap_or_default())
+}
+
+/// Moves a film put away into the hidden folder; what the app keeps about it follows.
+async fn stowed(root: &Path, film: &Path) -> Result<Option<PathBuf>, String> {
+    let (folder, from) = (root.to_path_buf(), film.to_path_buf());
+    let Ok(kept) = blocking(move || stow::into(&folder, &from)).await? else { return Ok(None) };
+    let _ = ai_subtitles::moved(&subtitle_store(), film, &kept);
+    Ok(Some(kept))
+}
+
 fn failures(failed: usize) -> Result<(), String> {
     match failed {
         0 => Ok(()),
@@ -129,7 +141,7 @@ fn sealing_lock() -> Result<secret::Lock, String> {
     }
 }
 
-/// Encrypts the films, then takes what the app knew about them off the main page. No password is asked for.
+/// Encrypts the films, moves them into the hidden folder, then takes what the app knew about them off the main page. No password is asked for.
 #[tauri::command]
 pub async fn put_away(
     session: State<'_, Session>,
@@ -138,7 +150,8 @@ pub async fn put_away(
     paths: Vec<String>,
 ) -> Result<(), String> {
     let lock = std::sync::Arc::new(sealing_lock()?);
-    let mut failed = 0;
+    let root = root(&session);
+    let (mut failed, mut left) = (0, 0);
     for path in paths.iter().map(PathBuf::from) {
         jobs.stop(Some(&path));
         session.forget_picture(&path);
@@ -146,7 +159,9 @@ pub async fn put_away(
         match blocking(move || secret::hide(&from, made(&from).as_deref(), &lock)).await? {
             Ok(hidden) => {
                 change_catalog(|c| c.set(&path.to_string_lossy(), Entry::default()))?;
-                session.moved(path, hidden);
+                let kept = stowed(&root, &hidden).await?;
+                left += usize::from(kept.is_none());
+                session.moved(path, kept.unwrap_or(hidden));
             }
             Err(_) => failed += 1,
         }
@@ -154,7 +169,11 @@ pub async fn put_away(
     if failed == 0 {
         change_catalog(|c| c.set(&key, Entry::default()))?;
     }
-    failures(failed)
+    failures(failed)?;
+    match left {
+        0 => Ok(()),
+        n => Err(format!("เก็บแล้ว แต่ย้ายเข้าโฟลเดอร์ห้องลับไม่ได้ {n} ไฟล์ (เปิดห้องลับ คลิกขวาเพื่อย้ายอีกครั้ง)")),
+    }
 }
 
 /// Encrypts films that were put away when that only renamed them.
@@ -164,27 +183,69 @@ pub async fn encrypt(room: State<'_, Room>, session: State<'_, Session>, paths: 
         return Ok(());
     }
     let lock = std::sync::Arc::new(sealing_lock()?);
+    let root = root(&session);
     let mut failed = 0;
     for path in paths.iter().map(PathBuf::from).filter(|p| secret::is_secret(p)) {
         let (from, lock) = (path.clone(), lock.clone());
         match blocking(move || secret::hide(&from, made(&from).as_deref(), &lock)).await? {
-            Ok(hidden) => session.moved(path, hidden),
+            Ok(hidden) => {
+                let kept = stowed(&root, &hidden).await?;
+                session.moved(path, kept.unwrap_or(hidden));
+            }
             Err(_) => failed += 1,
         }
     }
     failures(failed)
 }
 
+/// Moves films put away before there was a hidden folder into it.
 #[tauri::command]
-pub async fn take_out(room: State<'_, Room>, session: State<'_, Session>, paths: Vec<String>) -> Result<(), String> {
+pub async fn stow_films(
+    room: State<'_, Room>,
+    session: State<'_, Session>,
+    jobs: State<'_, crate::subtitles::Jobs>,
+    paths: Vec<String>,
+) -> Result<(), String> {
     if !room.is_open() {
         return Ok(());
     }
+    let root = root(&session);
+    let mut failed = 0;
+    for path in paths.iter().map(PathBuf::from).filter(|p| secret::is_secret(p)) {
+        jobs.stop(Some(&path));
+        session.forget_picture(&path);
+        match stowed(&root, &path).await? {
+            Some(kept) => session.moved(path, kept),
+            None => failed += 1,
+        }
+    }
+    failures(failed)
+}
+
+#[tauri::command]
+pub async fn take_out(
+    room: State<'_, Room>,
+    session: State<'_, Session>,
+    jobs: State<'_, crate::subtitles::Jobs>,
+    paths: Vec<String>,
+) -> Result<(), String> {
+    if !room.is_open() {
+        return Ok(());
+    }
+    let root = root(&session);
     let mut failed = 0;
     for path in paths.iter().map(PathBuf::from) {
-        let from = path.clone();
+        jobs.stop(Some(&path));
         // one made in the room is read while the film still has its key
         let sealed = ai_subtitles::existing(&subtitle_store(), &path).zip(ai_subtitles::text(&subtitle_store(), &path));
+        session.forget_picture(&path);
+        // back to where it was, then back under its own name
+        let (folder, from) = (root.clone(), path.clone());
+        let Ok(back) = blocking(move || stow::out(&folder, &from)).await? else {
+            failed += 1;
+            continue;
+        };
+        let from = back.clone();
         match blocking(move || secret::reveal(&from)).await? {
             Ok(shown) => {
                 // it came out beside the film: take it back into the app's folder
@@ -201,7 +262,13 @@ pub async fn take_out(room: State<'_, Room>, session: State<'_, Session>, paths:
                 }
                 session.moved(path, shown)
             }
-            Err(_) => failed += 1,
+            Err(_) => {
+                // it stays put away, so it goes back into the hidden folder
+                if back != path {
+                    let _ = stow::into(&root, &back);
+                }
+                failed += 1
+            }
         }
     }
     failures(failed)

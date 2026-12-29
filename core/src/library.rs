@@ -1,6 +1,6 @@
 //! The main page: what is in the folder, as cards. Nothing here changes a file.
 
-use crate::{catalog::Catalog, categories::{self, Rule}, playlist, secret, title::sort_key};
+use crate::{catalog::Catalog, categories::{self, Rule}, playlist, secret, stow, title::sort_key};
 use regex::Regex;
 use serde::Serialize;
 use std::{collections::BTreeMap, fs, path::{Path, PathBuf}, sync::LazyLock};
@@ -35,16 +35,20 @@ pub fn put_away(root: &Path) -> Vec<Card> {
     for film in &hidden {
         let _ = crate::vault::recover(film);
     }
-    let shown: Vec<PathBuf> = hidden.iter().map(|p| secret::plain(p)).collect();
-    let back = |path: &mut String| {
-        if let Some(found) = shown.iter().position(|p| p.to_string_lossy() == path.as_str()) {
-            *path = hidden[found].to_string_lossy().into_owned();
-        }
-    };
+    // grouped by where each came from, so the hidden folder is not a series of its own
+    let shown: Vec<PathBuf> = hidden.iter().map(|p| stow::original(root, &secret::plain(p))).collect();
+    let mut taken = vec![false; shown.len()];
     let mut cards = group(root, &shown, &[], &Catalog::default());
     for card in &mut cards {
-        back(&mut card.key);
-        card.videos.iter_mut().for_each(|v| back(&mut v.path));
+        for video in &mut card.videos {
+            if let Some(found) = (0..shown.len()).find(|&n| !taken[n] && shown[n].to_string_lossy() == video.path.as_str()) {
+                taken[found] = true;
+                video.path = hidden[found].to_string_lossy().into_owned();
+            }
+        }
+        if !card.series {
+            card.key = card.videos[0].path.clone();
+        }
     }
     cards
 }
@@ -221,6 +225,22 @@ mod tests {
         assert_eq!(cards.iter().map(|c| (c.title.as_str(), c.series)).collect::<Vec<_>>(), [("Show", true), ("b", false)]);
         assert!(cards[1].videos[0].path.ends_with("b.mp4.vpd") && cards[1].key.ends_with("b.mp4.vpd"));
         assert!(cards[0].key.ends_with("Show") && cards[0].videos[1].path.ends_with("2.mp4.vpd"));
+    }
+
+    #[test]
+    fn films_in_the_hidden_folder_are_listed_as_from_where_they_came() {
+        let dir = tempfile::tempdir().unwrap();
+        for folder in [r"_vault\Show", "Show"] {
+            std::fs::create_dir_all(dir.path().join(folder)).unwrap();
+        }
+        for name in [r"_vault\a.mp4.vpd", r"_vault\Show\1.mp4.vpd", r"Show\2.mp4.vpd"] {
+            std::fs::write(dir.path().join(name), "").unwrap();
+        }
+        let cards = put_away(dir.path());
+        assert_eq!(cards.iter().map(|c| (c.title.as_str(), c.series)).collect::<Vec<_>>(), [("Show", true), ("a", false)]);
+        assert!(cards[0].videos[0].path.ends_with(r"_vault\Show\1.mp4.vpd"));
+        assert!(cards[0].videos[1].path.ends_with(r"Show\2.mp4.vpd") && !cards[0].videos[1].path.contains("_vault"));
+        assert!(cards[1].key.ends_with(r"_vault\a.mp4.vpd") && cards[1].videos[0].path == cards[1].key);
     }
 
     #[test]
