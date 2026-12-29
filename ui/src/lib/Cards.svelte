@@ -4,7 +4,7 @@
   import Icon from "./Icon.svelte";
   import Thumb from "./Thumb.svelte";
 
-  export interface Tile { key: string; video: string; title: string; note: string; progress: number; picture?: string | null; about?: string; pick: () => void; menu: (e: MouseEvent) => void }
+  export interface Tile { key: string; video: string; title: string; note: string; progress: number; picture?: string | null; about?: string; play?: () => void; pick: () => void; menu: (e: MouseEvent) => void }
   // `tall` makes the cards the shape of a poster
   let { tiles, lengths, slide, tall = false }:
     { tiles: Tile[]; lengths: Record<string, number | null>; slide: boolean; tall?: boolean } = $props();
@@ -15,6 +15,7 @@
 <div class="block">
   <div class={["cards", { slide, tall }]} bind:this={row}>
     {#each tiles as tile (tile.key)}
+      <div class="tile">
       <button class="card" title={tile.title} onclick={tile.pick}
               oncontextmenu={(e) => { e.preventDefault(); tile.menu(e); }}>
         <span class="picture">
@@ -26,6 +27,9 @@
         <span class="title">{tile.title}</span>
         {#if tile.about}<span class="about">{tile.about}</span>{/if}
       </button>
+      <!-- beside the card, not in it: a button cannot hold another -->
+      {#if tile.play}<button class="go" title={t("เล่น")} aria-label={t("เล่น")} onclick={tile.play}><Icon name="play" size={24} /></button>{/if}
+      </div>
     {/each}
   </div>
   {#if slide}
@@ -43,6 +47,11 @@
   .card { width: 220px; padding: 0; border: 0; background: transparent; color: #fff; text-align: left; cursor: pointer; }
   .picture { position: relative; display: block; height: 124px; border-radius: 20px; overflow: hidden;
              background: linear-gradient(135deg, #2b2752, #1a1a2b); }
+  .tile { position: relative; align-self: start; }
+  .go { position: absolute; top: 38px; left: calc(50% - 24px); width: 48px; height: 48px; display: grid; place-items: center; padding: 0;
+        border: 0; border-radius: 24px; color: #fff; background: #7c5cffe6; cursor: pointer; opacity: 0; }
+  .tile:hover .go, .go:focus-visible { opacity: 1; }
+  .tall .go { top: 96px; }
   .tall .card { width: 160px; }
   .tall .picture { height: 240px; border-radius: 14px; }
   .card:hover .picture { outline: 2px solid #7c5cff; outline-offset: -2px; }

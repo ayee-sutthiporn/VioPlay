@@ -77,6 +77,61 @@ pub struct Entry {
     /// Chosen by the viewer: never asked again.
     pub by_hand: bool,
     pub asked: String,
+    /// The language they are in, and the details.
+    #[serde(default)]
+    pub details: Option<(String, Details)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Person {
+    pub name: String,
+    #[serde(default)]
+    pub role: String,
+    pub photo: Option<String>,
+}
+
+/// What only a film's own page shows.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Details {
+    pub runtime: Option<u32>,
+    pub genres: Vec<u32>,
+    pub directors: Vec<String>,
+    pub cast: Vec<Person>,
+}
+
+pub fn details_url(base: &str, id: u64, tv: bool, language: &str) -> String {
+    let (kind, credits) = if tv { ("tv", "aggregate_credits") } else { ("movie", "credits") };
+    format!("{base}/3/{kind}/{id}?language={language}&append_to_response={credits}")
+}
+
+/// The answer about one film or show; None when it is not one.
+pub fn details(json: &str, tv: bool) -> Option<Details> {
+    let value: serde_json::Value = serde_json::from_str(json).ok()?;
+    value["id"].as_u64()?;
+    let list = |v: &serde_json::Value| v.as_array().cloned().unwrap_or_default();
+    let text = |v: &serde_json::Value| v.as_str().filter(|s| !s.is_empty()).map(str::to_string);
+    let number = |v: &serde_json::Value| v.as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| *n > 0);
+    let credits = &value[if tv { "aggregate_credits" } else { "credits" }];
+    let directors = if tv {
+        list(&value["created_by"]).iter().filter_map(|p| text(&p["name"])).collect()
+    } else {
+        list(&credits["crew"]).iter().filter(|p| p["job"] == "Director").filter_map(|p| text(&p["name"])).collect()
+    };
+    let cast = list(&credits["cast"])
+        .iter()
+        .filter_map(|p| {
+            // a show lists every part a person played in it
+            let role = if tv { &p["roles"][0]["character"] } else { &p["character"] };
+            Some(Person { name: text(&p["name"])?, role: text(role).unwrap_or_default(), photo: text(&p["profile_path"]) })
+        })
+        .take(12)
+        .collect();
+    Some(Details {
+        runtime: number(if tv { &value["episode_run_time"][0] } else { &value["runtime"] }),
+        genres: list(&value["genres"]).iter().filter_map(|g| number(&g["id"])).collect(),
+        directors,
+        cast,
+    })
 }
 
 /// What is known already, by the card's path in lower case.
@@ -174,8 +229,32 @@ impl Cache {
         (entry.by_hand || entry.asked == asked).then(|| entry.info.clone())
     }
 
-    pub fn set(&mut self, key: &str, entry: Entry) {
-        self.entries.insert(key.to_lowercase(), entry);
+    /// Returns the pictures the card had that nothing uses now.
+    pub fn set(&mut self, key: &str, entry: Entry) -> Vec<String> {
+        let old = self.entries.insert(key.to_lowercase(), entry);
+        self.unused(old.iter().flat_map(pictures).collect())
+    }
+
+    /// Keeps the details with the card, if it is still about the same film.
+    pub fn keep_details(&mut self, key: &str, id: u64, language: &str, details: Details) {
+        if let Some(entry) = self.entries.get_mut(&key.to_lowercase()) {
+            if entry.info.as_ref().is_some_and(|i| i.id == id) {
+                entry.details = Some((language.to_string(), details));
+            }
+        }
+    }
+
+    pub fn details(&self, key: &str, language: &str) -> Option<&Details> {
+        let (kept, details) = self.entries.get(&key.to_lowercase())?.details.as_ref()?;
+        (kept == language).then_some(details)
+    }
+
+    fn unused(&self, mut pictures_of_gone: Vec<String>) -> Vec<String> {
+        let used: Vec<String> = self.entries.values().flat_map(pictures).collect();
+        pictures_of_gone.retain(|p| !used.contains(p));
+        pictures_of_gone.sort();
+        pictures_of_gone.dedup();
+        pictures_of_gone
     }
 
     /// What was found for the card, however it was asked.
@@ -187,8 +266,6 @@ impl Cache {
     pub fn forget(&mut self, key: &str) -> Vec<String> {
         let key = key.to_lowercase();
         let inside = format!("{key}\\");
-        let pictures = |e: &Entry| e.info.iter().flat_map(|i| [&i.poster, &i.backdrop]).flatten()
-            .filter_map(|p| image_name(p).map(str::to_string)).collect::<Vec<_>>();
         let mut gone = Vec::new();
         self.entries.retain(|k, entry| {
             let forgotten = *k == key || k.starts_with(&inside);
@@ -197,12 +274,15 @@ impl Cache {
             }
             !forgotten
         });
-        let used: Vec<String> = self.entries.values().flat_map(pictures).collect();
-        gone.retain(|p| !used.contains(p));
-        gone.sort();
-        gone.dedup();
-        gone
+        self.unused(gone)
     }
+}
+
+/// The file names of every picture a card can have on disk.
+fn pictures(entry: &Entry) -> Vec<String> {
+    let film = entry.info.iter().flat_map(|i| [&i.poster, &i.backdrop]).flatten();
+    let faces = entry.details.iter().flat_map(|(_, d)| d.cast.iter().filter_map(|p| p.photo.as_ref()));
+    film.chain(faces).filter_map(|p| image_name(p).map(str::to_string)).collect()
 }
 
 #[cfg(test)]
@@ -262,6 +342,43 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_cast_and_crew_of_films_and_shows() {
+        assert_eq!(details_url("http://h", 7, false, "th-TH"), "http://h/3/movie/7?language=th-TH&append_to_response=credits");
+        assert_eq!(details_url("http://h", 8, true, "en-US"), "http://h/3/tv/8?language=en-US&append_to_response=aggregate_credits");
+        let cast: Vec<String> = (0..20).map(|n| format!(r#"{{"name":"a{n}","character":"c{n}","profile_path":"/p{n}.jpg"}}"#)).collect();
+        let film = format!(r#"{{"id":7,"runtime":101,"genres":[{{"id":18}}],"credits":{{"cast":[{}],
+            "crew":[{{"name":"Dee","job":"Director"}},{{"name":"Pat","job":"Producer"}}]}}}}"#, cast.join(","));
+        let found = details(&film, false).unwrap();
+        assert_eq!((found.runtime, found.genres.as_slice(), found.directors.as_slice()), (Some(101), &[18][..], &["Dee".to_string()][..]));
+        assert_eq!(found.cast.len(), 12);
+        assert_eq!(found.cast[0], Person { name: "a0".into(), role: "c0".into(), photo: Some("/p0.jpg".into()) });
+        let show = details(r#"{"id":8,"episode_run_time":[24],"created_by":[{"name":"Sam"}],
+            "aggregate_credits":{"cast":[{"name":"Bo","roles":[{"character":"Hero"}],"profile_path":null}]}}"#, true).unwrap();
+        assert_eq!((show.runtime, show.directors.as_slice()), (Some(24), &["Sam".to_string()][..]));
+        assert_eq!(show.cast[0], Person { name: "Bo".into(), role: "Hero".into(), photo: None });
+        assert_eq!(details(r#"{"status_message":"no"}"#, false), None);
+    }
+
+    #[test]
+    fn details_stay_with_their_film_and_their_faces_go_with_it() {
+        let info = |id: u64| Info { id, tv: false, title: "t".into(), overview: String::new(), year: None, rating: 0.0,
+                                    poster: Some(format!("/{id}.jpg")), backdrop: None, genres: Vec::new() };
+        let of = |id| Entry { info: Some(info(id)), by_hand: false, asked: String::new(), details: None };
+        let face = |photo: &str| Details { cast: vec![Person { name: "a".into(), role: String::new(), photo: Some(photo.into()) }], ..Details::default() };
+        let mut cache = Cache::default();
+        assert!(cache.set(r"D:\a.mp4", of(1)).is_empty());
+        cache.set(r"D:\b.mp4", of(2));
+        cache.keep_details(r"D:\A.mp4", 1, "th-TH", face("/shared.jpg"));
+        cache.keep_details(r"D:\b.mp4", 2, "th-TH", face("/shared.jpg"));
+        cache.keep_details(r"D:\b.mp4", 99, "th-TH", face("/other.jpg"));
+        assert_eq!(cache.details(r"D:\b.mp4", "th-TH"), Some(&face("/shared.jpg")));
+        assert_eq!(cache.details(r"D:\b.mp4", "en-US"), None);
+        // chosen again: the old poster goes, the face another card shows stays
+        assert_eq!(cache.set(r"D:\a.mp4", of(3)), ["1.jpg"]);
+        assert_eq!(cache.forget(r"D:\b.mp4"), ["2.jpg", "shared.jpg"]);
+    }
+
+    #[test]
     fn a_picture_path_cannot_leave_its_folder() {
         assert_eq!(image_name("/aB3_x-9.jpg"), Some("aB3_x-9.jpg"));
         for bad in ["/../x.jpg", "/a/b.jpg", "a.jpg", "/a.exe", "/.jpg", "/c:x.jpg", "/a.b.jpg"] {
@@ -274,9 +391,9 @@ mod tests {
         let info = |backdrop: &str| Info { id: 1, tv: false, title: "t".into(), overview: String::new(), year: None, rating: 0.0,
                                            poster: Some("/p.jpg".into()), backdrop: Some(backdrop.into()), genres: Vec::new() };
         let mut cache = Cache::default();
-        cache.set(r"D:\v\Show", Entry { info: Some(info("/a.jpg")), by_hand: false, asked: "x".into() });
-        cache.set(r"D:\v\Show\e1.mp4", Entry { info: None, by_hand: false, asked: "y".into() });
-        cache.set(r"D:\v\Show 2.mp4", Entry { info: Some(info("/b.jpg")), by_hand: true, asked: "z".into() });
+        cache.set(r"D:\v\Show", Entry { info: Some(info("/a.jpg")), by_hand: false, asked: "x".into(), details: None });
+        cache.set(r"D:\v\Show\e1.mp4", Entry { info: None, by_hand: false, asked: "y".into(), details: None });
+        cache.set(r"D:\v\Show 2.mp4", Entry { info: Some(info("/b.jpg")), by_hand: true, asked: "z".into(), details: None });
         assert_eq!(cache.known(r"d:\V\show", "x"), Some(Some(info("/a.jpg"))));
         assert_eq!(cache.info(r"D:\V\SHOW"), Some(&info("/a.jpg")));
         assert_eq!(cache.known(r"D:\v\Show", "other"), None);

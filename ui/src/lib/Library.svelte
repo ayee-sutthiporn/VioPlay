@@ -1,8 +1,8 @@
 <script lang="ts">
   import { i18n, t } from "./i18n.svelte";
   import { tick, untrack } from "svelte";
-  import FilmDialog from "./FilmDialog.svelte";
-  import { about, tmdbLanguage, type Film } from "./films";
+  import FilmPage from "./FilmPage.svelte";
+  import { about, resumeAt, tmdbLanguage, type Film } from "./films";
   import { open } from "@tauri-apps/plugin-dialog";
   import { emptyPage, send, type Card, type Page } from "./api";
   import { chips, sections } from "./sections";
@@ -32,8 +32,11 @@
   let looking = 0; // the round of questions under way
   let asking: Promise<void> = Promise.resolve();
   let note = $state<string | null>(null);
-  let showing = $state<{ card: string; title: string; series: boolean } | null>(null);
-  const series = $derived(page.cards.find((c) => c.key === openKey) ?? null);
+  let paged = $state(false); // the card opened shows its own page, not just its episodes
+  const keyOf = (card: Card) => (card.series ? card.key : card.videos[0].path);
+  const opened = $derived(page.cards.find((c) => keyOf(c) === openKey) ?? null);
+  const detailed = $derived(paged && tmdb && opened !== null && !opened.hidden);
+  const series = $derived(opened?.series && !detailed ? opened : null);
 
   export async function reload() {
     page = (await send("get_library")) as Page;
@@ -49,7 +52,7 @@
     if (!tmdb) films = {};
     const language = tmdbLanguage(i18n.lang);
     for (const card of tmdb ? page.cards.filter((c) => !c.hidden) : []) {
-      const key = card.series ? card.key : card.videos[0].path;
+      const key = keyOf(card);
       try {
         const film = (await send("film_info", { card: key, title: card.named ? card.title : card.file_title, series: card.series, language })) as Film | null;
         if (round !== looking) return;
@@ -77,7 +80,6 @@
     menu = null;
     subtitling = null;
     deleting = null;
-    showing = null;
     openKey = null;
     filter = null;
     for (const key in scrolled) delete scrolled[key];
@@ -144,23 +146,36 @@
 
   // moving a film away is only offered with Ctrl+Shift held, so the usual menu gives nothing away
   const at = (e: MouseEvent) => ({ x: e.clientX, y: e.clientY, offer: e.ctrlKey && e.shiftKey });
-  const tile = (card: Card) => ({
-    key: card.series ? card.key : card.videos[0].path,
-    video: card.videos[0].path,
-    title: card.title,
-    picture: films[card.series ? card.key : card.videos[0].path]?.picture,
-    about: films[card.series ? card.key : card.videos[0].path] ? about(films[card.series ? card.key : card.videos[0].path]!) : "",
-    note: card.series ? t("{n} ตอน", { n: card.videos.length }) : "",
-    progress: card.series ? card.progress.filter((p) => p >= 0.95).length / card.videos.length : card.progress[0],
-    menu: (e: MouseEvent) =>
-      (menu = { key: card.key, title: card.title, named: card.named, fileTitle: card.file_title, card, ...at(e),
-               paths: card.videos.map((v) => v.path) }),
-    pick: () => {
-      if (!card.series) return onPlay(card.videos[0].path);
-      openKey = card.key;
-      readLengths(card.videos.map((v) => v.path));
-    },
-  });
+  function show(card: Card, asPage: boolean) {
+    openKey = keyOf(card);
+    paged = asPage;
+    if (card.series) readLengths(card.videos.map((v) => v.path));
+  }
+  const playOf = (card: Card) => onPlay(card.videos[card.series ? resumeAt(card.progress) : 0].path);
+  /** What the button on the film's page says: a series names the episode it goes on with. */
+  function playLabel(card: Card): string {
+    const at = card.series ? resumeAt(card.progress) : 0;
+    const begun = at > 0 || (card.progress[at] > 0 && card.progress[at] < 0.95);
+    return t(begun ? "เล่นต่อ" : "เล่น") + (card.series ? ` · ${card.videos[at].title}` : "");
+  }
+  const tile = (card: Card) => {
+    const film = films[keyOf(card)];
+    return {
+      key: keyOf(card),
+      video: card.videos[0].path,
+      title: card.title,
+      picture: film?.picture,
+      about: film ? about(film) : "",
+      note: card.series ? t("{n} ตอน", { n: card.videos.length }) : "",
+      progress: card.series ? card.progress.filter((p) => p >= 0.95).length / card.videos.length : card.progress[0],
+      menu: (e: MouseEvent) =>
+        (menu = { key: card.key, title: card.title, named: card.named, fileTitle: card.file_title, card, ...at(e),
+                  paths: card.videos.map((v) => v.path) }),
+      // a film known to TMDB opens its page, with a button on the card to play at once
+      pick: () => (film ? show(card, true) : card.series ? show(card, false) : onPlay(card.videos[0].path)),
+      play: film ? () => playOf(card) : undefined,
+    };
+  };
   const episodes = (card: Card) =>
     card.videos.map((v, i) => {
       const file = v.path.replace(/^.*[\\/]/, "").replace(/\.[^.]*$/, "");
@@ -246,14 +261,29 @@
   {#if page.missing.length}<p class="problem">{t("ไม่พบโฟลเดอร์ {list} (ต่อไดรฟ์แล้วหรือยัง)", { list: page.missing.join(", ") })}</p>{/if}
 
   <div class="body">
-    <main bind:this={scroller} class={{ hidden: series !== null }}>
+    <main bind:this={scroller} class={{ hidden: series !== null || detailed }}>
       {#if page.folders.length && page.cards.length === 0}<p class="empty">{t("ยังไม่มีวิดีโอในโฟลเดอร์ที่เลือกไว้")}</p>{/if}
       {#each sections(page.cards, filter) as section (section.title)}
         {#if section.title}<h2>{section.title}</h2>{/if}
         <Cards tiles={section.cards.map(tile)} {lengths} slide={section.title !== null} tall={tmdb} />
       {/each}
     </main>
-    {#if series}
+    {#snippet filmPage(card: Card)}
+      <main>
+        {#snippet list()}
+          <h2>{t("ตอนทั้งหมด")}</h2>
+          <Cards tiles={episodes(card)} {lengths} slide={false} />
+        {/snippet}
+        {#key keyOf(card)}
+          <FilmPage card={keyOf(card)} title={card.title} series={card.series} film={films[keyOf(card)] ?? null} play={playLabel(card)}
+                    onPlay={() => playOf(card)} onBack={back} onChosen={(film) => (films[keyOf(card)] = film)}
+                    episodes={card.series ? list : undefined} />
+        {/key}
+      </main>
+    {/snippet}
+    {#if detailed && opened}
+      {@render filmPage(opened)}
+    {:else if series}
       <main>
         <h2><button onclick={back}><Icon name="left" size={18} />{t("กลับ")}</button> {series.title}</h2>
         <Cards tiles={episodes(series)} {lengths} slide={false} />
@@ -265,16 +295,11 @@
               onPutAway={() => menu && putAway(menu.key, menu.paths)}
               onRemove={() => menu && removeFromList(menu.paths)}
               onDelete={() => menu && (deleting = { paths: menu.paths, title: menu.title })}
-              onInfo={tmdb && menu.card && !menu.card.hidden ? () => menu?.card && (showing = {
-                card: menu.card.series ? menu.card.key : menu.card.videos[0].path, title: menu.title, series: menu.card.series }) : null}
+              onInfo={tmdb && menu.card && !menu.card.hidden ? () => menu?.card && show(menu.card, true) : null}
               onSubtitle={() => menu && (subtitling = { path: menu.paths[0], title: menu.title })}
               onAiName={() => menu && inBatches("AI กำลังตั้งชื่อ", [{ key: menu.key, name: menu.fileTitle }], 1, "ai_name", { replace: true })} />
   {/if}
   {#if subtitling}<SubtitleDialog {...subtitling} onClose={() => (subtitling = null)} />{/if}
-  {#if showing}
-    <FilmDialog {...showing} film={films[showing.card] ?? null} onClose={() => (showing = null)}
-                onChosen={(film) => showing && (films[showing.card] = film)} />
-  {/if}
   {#if deleting}
     <DeleteDialog {...deleting} onClose={() => (deleting = null)}
                   onDone={(failed) => { deleting = null; problem = failed; reload(); }} />

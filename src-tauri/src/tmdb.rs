@@ -6,7 +6,7 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::Serialize;
 use std::{fs, io::Read, path::{Path, PathBuf}, sync::Mutex, time::Duration};
 use tauri::State;
-use vioplay_core::{folders, secret, store, tmdb::{self, Cache, Entry, Info, Query}};
+use vioplay_core::{folders, secret, store, tmdb::{self, Cache, Details, Entry, Info, Person, Query}};
 
 // a test build asks a server of its own instead
 const API: &str = match option_env!("VIOPLAY_TMDB_BASE") {
@@ -20,6 +20,9 @@ const IMAGES: &str = match option_env!("VIOPLAY_TMDB_BASE") {
 const BUILT_IN: Option<&str> = option_env!("VIOPLAY_TMDB_KEY");
 const NO_ANSWER: &str = "ติดต่อ TMDB ไม่ได้";
 const BAD_KEY: &str = "TMDB ไม่รับคีย์ ตรวจคีย์ในตั้งค่า";
+
+/// The sizes pictures are asked in: the card's poster, the page's backdrop, a face.
+const SIZES: [&str; 3] = ["w342", "w1280", "w185"];
 
 /// One writer of the cache at a time.
 static CACHE: Mutex<()> = Mutex::new(());
@@ -107,7 +110,7 @@ fn summarised(key: &str, query: &Query, language: &str, mut info: Info) -> Info 
 /// A picture of TMDB's, from the cache or fetched into it.
 fn image(path: &str, size: &str) -> Option<String> {
     let name = tmdb::image_name(path)?;
-    let file = folder().join(name);
+    let file = folder().join(format!("{size}-{name}"));
     let bytes = match fs::read(&file) {
         Ok(bytes) => bytes,
         Err(_) => {
@@ -123,6 +126,20 @@ fn image(path: &str, size: &str) -> Option<String> {
     };
     let kind = if name.ends_with(".png") { "png" } else { "jpeg" };
     Some(format!("data:image/{kind};base64,{}", STANDARD.encode(bytes)))
+}
+
+fn discard(pictures: Vec<String>) {
+    for picture in pictures {
+        for size in SIZES {
+            let _ = fs::remove_file(folder().join(format!("{size}-{picture}")));
+        }
+        // as version 0.5 named them
+        let _ = fs::remove_file(folder().join(picture));
+    }
+}
+
+fn keep(card: &str, entry: Entry) {
+    discard(change(|c| c.set(card, entry)));
 }
 
 fn view(info: Info) -> View {
@@ -153,7 +170,7 @@ pub async fn film_info(
             None => {
                 let found = tmdb::best(search(&key, &query, &language)?, query.year);
                 let info = found.map(|i| summarised(&key, &query, &language, i));
-                change(|c| c.set(&card, Entry { info: info.clone(), by_hand: false, asked }));
+                keep(&card, Entry { info: info.clone(), by_hand: false, asked, details: None });
                 info
             }
         };
@@ -183,7 +200,7 @@ pub async fn film_choose(session: State<'_, Session>, card: String, info: Option
         return Ok(None);
     }
     blocking(move || {
-        change(|c| c.set(&card, Entry { info: info.clone(), by_hand: true, asked: String::new() }));
+        keep(&card, Entry { info: info.clone(), by_hand: true, asked: String::new(), details: None });
         info.map(view)
     })
     .await
@@ -220,12 +237,41 @@ pub async fn sort_by_genre(session: State<'_, Session>, cards: Vec<String>, lang
     .await?
 }
 
+#[derive(Serialize)]
+pub struct Page {
+    runtime: Option<u32>,
+    genres: Vec<&'static str>,
+    directors: Vec<String>,
+    cast: Vec<Person>,
+}
+
+/// Cast, director and length, for a card already known; asked once a language.
 #[tauri::command]
-pub async fn film_poster(session: State<'_, Session>, path: String) -> Result<Option<String>, String> {
-    if key(&session).is_none() {
-        return Ok(None);
-    }
-    blocking(move || image(&path, "w342")).await
+pub async fn film_details(session: State<'_, Session>, card: String, language: String) -> Result<Option<Page>, String> {
+    let Some(key) = key(&session).filter(|_| allowed(&session, &card)) else { return Ok(None) };
+    blocking(move || {
+        let cache: Cache = store::load(&cache_file());
+        let Some(info) = cache.info(&card) else { return Ok(None) };
+        let details: Details = match cache.details(&card, &language) {
+            Some(kept) => kept.clone(),
+            None => {
+                let url = tmdb::details_url(API, info.id, info.tv, &language);
+                let text = get(&url, &key)?.into_string().map_err(|_| NO_ANSWER)?;
+                let found = tmdb::details(&text, info.tv).ok_or(NO_ANSWER)?;
+                change(|c| c.keep_details(&card, info.id, &language, found.clone()));
+                found
+            }
+        };
+        let genres = details.genres.iter().filter_map(|g| tmdb::genre_name(*g, &language)).collect();
+        Ok(Some(Page { runtime: details.runtime, genres, directors: details.directors, cast: details.cast }))
+    })
+    .await?
+}
+
+#[tauri::command]
+pub async fn film_image(session: State<'_, Session>, path: String, size: String) -> Result<Option<String>, String> {
+    let Some(size) = SIZES.into_iter().find(|s| *s == size).filter(|_| key(&session).is_some()) else { return Ok(None) };
+    blocking(move || image(&path, size)).await
 }
 
 /// A film put away or deleted leaves nothing behind that names it.
@@ -233,8 +279,5 @@ pub(crate) fn forget(cards: &[String]) {
     if !cache_file().is_file() {
         return;
     }
-    let pictures: Vec<String> = change(|c| cards.iter().flat_map(|card| c.forget(card)).collect());
-    for picture in pictures {
-        let _ = fs::remove_file(folder().join(picture));
-    }
+    discard(change(|c| cards.iter().flat_map(|card| c.forget(card)).collect()));
 }

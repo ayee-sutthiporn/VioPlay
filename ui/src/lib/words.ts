@@ -240,6 +240,13 @@ export const words: Record<string, [en: string, zh: string]> = {
   "ลบไม่ได้ {n} ไฟล์ (ไฟล์อาจเปิดอยู่)": ["{n} files could not be deleted (they may be open)", "有 {n} 个文件无法删除（可能正在使用）"],
   // film information
   "ข้อมูลหนัง": ["Film information", "影片信息"],
+  "เล่นต่อ": ["Resume", "继续播放"],
+  "{n} นาที": ["{n} min", "{n} 分钟"],
+  "กำกับโดย {names}": ["Directed by {names}", "导演：{names}"],
+  "สร้างโดย {names}": ["Created by {names}", "主创：{names}"],
+  "นักแสดง": ["Cast", "演员"],
+  "ตอนทั้งหมด": ["Episodes", "全部剧集"],
+  "ไม่ใช่เรื่องนี้?": ["Not this one?", "不是这部？"],
   "จัดหมวดจาก TMDB": ["Sort by TMDB genre", "按 TMDB 类型分类"],
   "กำลังจัดหมวดจาก TMDB…": ["Sorting by TMDB genre…", "正在按 TMDB 类型分类…"],
   "จัดหมวดแล้ว {n} เรื่อง": ["{n} titles sorted", "已分类 {n} 部"],
