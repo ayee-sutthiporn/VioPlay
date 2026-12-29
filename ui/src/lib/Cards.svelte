@@ -5,13 +5,15 @@
   import Thumb from "./Thumb.svelte";
 
   export interface Tile { key: string; video: string; title: string; note: string; progress: number; picture?: string | null; about?: string; pick: () => void; menu: (e: MouseEvent) => void }
-  let { tiles, lengths, slide }: { tiles: Tile[]; lengths: Record<string, number | null>; slide: boolean } = $props();
+  // `tall` makes the cards the shape of a poster
+  let { tiles, lengths, slide, tall = false }:
+    { tiles: Tile[]; lengths: Record<string, number | null>; slide: boolean; tall?: boolean } = $props();
   let row: HTMLElement;
   const move = (direction: number) => row.scrollBy({ left: direction * Math.max(row.clientWidth - 120, 120), behavior: "smooth" });
 </script>
 
 <div class="block">
-  <div class={["cards", { slide }]} bind:this={row}>
+  <div class={["cards", { slide, tall }]} bind:this={row}>
     {#each tiles as tile (tile.key)}
       <button class="card" title={tile.title} onclick={tile.pick}
               oncontextmenu={(e) => { e.preventDefault(); tile.menu(e); }}>
@@ -41,6 +43,8 @@
   .card { width: 220px; padding: 0; border: 0; background: transparent; color: #fff; text-align: left; cursor: pointer; }
   .picture { position: relative; display: block; height: 124px; border-radius: 20px; overflow: hidden;
              background: linear-gradient(135deg, #2b2752, #1a1a2b); }
+  .tall .card { width: 160px; }
+  .tall .picture { height: 240px; border-radius: 14px; }
   .card:hover .picture { outline: 2px solid #7c5cff; outline-offset: -2px; }
   .play { position: absolute; inset: 0; display: grid; place-items: center; opacity: 0.55; }
   .card:hover .picture :global(.thumb) { opacity: 0.85; }

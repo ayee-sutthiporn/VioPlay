@@ -24,6 +24,50 @@ pub struct Info {
     pub rating: f32,
     pub poster: Option<String>,
     pub backdrop: Option<String>,
+    /// TMDB's numbers, the leading one first.
+    #[serde(default)]
+    pub genres: Vec<u32>,
+}
+
+/// The same list TMDB serves, which lacks names in some languages.
+const GENRES: [(u32, [&str; 3]); 27] = [
+    (28, ["แอ็กชัน", "Action", "动作"]),
+    (12, ["ผจญภัย", "Adventure", "冒险"]),
+    (16, ["แอนิเมชัน", "Animation", "动画"]),
+    (35, ["ตลก", "Comedy", "喜剧"]),
+    (80, ["อาชญากรรม", "Crime", "犯罪"]),
+    (99, ["สารคดี", "Documentary", "纪录"]),
+    (18, ["ดราม่า", "Drama", "剧情"]),
+    (10751, ["ครอบครัว", "Family", "家庭"]),
+    (14, ["แฟนตาซี", "Fantasy", "奇幻"]),
+    (36, ["ประวัติศาสตร์", "History", "历史"]),
+    (27, ["สยองขวัญ", "Horror", "恐怖"]),
+    (10402, ["ดนตรี", "Music", "音乐"]),
+    (9648, ["ลึกลับ", "Mystery", "悬疑"]),
+    (10749, ["โรแมนติก", "Romance", "爱情"]),
+    (878, ["ไซไฟ", "Science Fiction", "科幻"]),
+    (10770, ["หนังโทรทัศน์", "TV Movie", "电视电影"]),
+    (53, ["ระทึกขวัญ", "Thriller", "惊悚"]),
+    (10752, ["สงคราม", "War", "战争"]),
+    (37, ["คาวบอย", "Western", "西部"]),
+    (10759, ["แอ็กชันผจญภัย", "Action & Adventure", "动作冒险"]),
+    (10762, ["เด็ก", "Kids", "儿童"]),
+    (10763, ["ข่าว", "News", "新闻"]),
+    (10764, ["เรียลลิตี้", "Reality", "真人秀"]),
+    (10765, ["ไซไฟและแฟนตาซี", "Sci-Fi & Fantasy", "科幻奇幻"]),
+    (10766, ["ละคร", "Soap", "肥皂剧"]),
+    (10767, ["ทอล์กโชว์", "Talk", "脱口秀"]),
+    (10768, ["สงครามและการเมือง", "War & Politics", "战争政治"]),
+];
+
+/// What a genre is called, in the language the app asks TMDB in.
+pub fn genre_name(id: u32, language: &str) -> Option<&'static str> {
+    let column = match language.get(..2) {
+        Some("th") => 0,
+        Some("zh") => 2,
+        _ => 1,
+    };
+    GENRES.iter().find(|(known, _)| *known == id).map(|(_, names)| names[column])
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -102,6 +146,7 @@ pub fn results(json: &str, tv: bool) -> Option<Vec<Info>> {
                     rating: r["vote_average"].as_f64().unwrap_or(0.0) as f32,
                     poster: text(&r["poster_path"]),
                     backdrop: text(&r["backdrop_path"]),
+                    genres: r["genre_ids"].as_array().into_iter().flatten().filter_map(|g| g.as_u64()?.try_into().ok()).collect(),
                 })
             })
             .collect(),
@@ -131,6 +176,11 @@ impl Cache {
 
     pub fn set(&mut self, key: &str, entry: Entry) {
         self.entries.insert(key.to_lowercase(), entry);
+    }
+
+    /// What was found for the card, however it was asked.
+    pub fn info(&self, key: &str) -> Option<&Info> {
+        self.entries.get(&key.to_lowercase())?.info.as_ref()
     }
 
     /// Forgets the card and whatever is inside it. Returns the pictures nothing else uses.
@@ -202,6 +252,16 @@ mod tests {
     }
 
     #[test]
+    fn a_genre_has_a_name_in_each_language_of_the_app() {
+        let found = results(r#"{"results":[{"id":1,"title":"One","genre_ids":[878,28]}]}"#, false).unwrap();
+        assert_eq!(found[0].genres, [878, 28]);
+        assert_eq!(genre_name(878, "th-TH"), Some("ไซไฟ"));
+        assert_eq!(genre_name(878, "en-US"), Some("Science Fiction"));
+        assert_eq!(genre_name(10759, "zh-CN"), Some("动作冒险"));
+        assert_eq!(genre_name(1, "th-TH"), None);
+    }
+
+    #[test]
     fn a_picture_path_cannot_leave_its_folder() {
         assert_eq!(image_name("/aB3_x-9.jpg"), Some("aB3_x-9.jpg"));
         for bad in ["/../x.jpg", "/a/b.jpg", "a.jpg", "/a.exe", "/.jpg", "/c:x.jpg", "/a.b.jpg"] {
@@ -212,12 +272,13 @@ mod tests {
     #[test]
     fn answers_are_kept_until_the_question_changes_and_go_with_the_film() {
         let info = |backdrop: &str| Info { id: 1, tv: false, title: "t".into(), overview: String::new(), year: None, rating: 0.0,
-                                           poster: Some("/p.jpg".into()), backdrop: Some(backdrop.into()) };
+                                           poster: Some("/p.jpg".into()), backdrop: Some(backdrop.into()), genres: Vec::new() };
         let mut cache = Cache::default();
         cache.set(r"D:\v\Show", Entry { info: Some(info("/a.jpg")), by_hand: false, asked: "x".into() });
         cache.set(r"D:\v\Show\e1.mp4", Entry { info: None, by_hand: false, asked: "y".into() });
         cache.set(r"D:\v\Show 2.mp4", Entry { info: Some(info("/b.jpg")), by_hand: true, asked: "z".into() });
         assert_eq!(cache.known(r"d:\V\show", "x"), Some(Some(info("/a.jpg"))));
+        assert_eq!(cache.info(r"D:\V\SHOW"), Some(&info("/a.jpg")));
         assert_eq!(cache.known(r"D:\v\Show", "other"), None);
         assert_eq!(cache.known(r"D:\v\Show 2.mp4", "other"), Some(Some(info("/b.jpg"))));
         // the poster is still the other card's too

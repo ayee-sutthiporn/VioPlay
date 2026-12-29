@@ -47,7 +47,7 @@ fn main() {
             session::toggle_fullscreen, session::drag_window, session::startup_file, session::startup_error,
             session::durations, session::close_player, library::get_library, library::film_folders, library::add_folder, library::remove_folder,
             library::hide_films, library::removed_films, library::restore_films, delete::delete_preview, delete::delete_films,
-            tmdb::tmdb_ready, tmdb::tmdb_built_in, tmdb::film_info, tmdb::film_search, tmdb::film_choose, tmdb::film_poster,
+            tmdb::tmdb_ready, tmdb::tmdb_built_in, tmdb::film_info, tmdb::film_search, tmdb::film_choose, tmdb::film_poster, tmdb::sort_by_genre,
             library::edit_categories, library::lengths, pictures::picture, pictures::preview, session::set_hdr_to_sdr,
             session::delay_subtitle, session::delay_audio, session::set_aspect, session::set_picture_mode, session::set_adjust,
             session::set_audio_mode, session::add_subtitle, session::audio_devices, library::set_card, library::card_entry,

@@ -30,6 +30,8 @@
   let films = $state<Record<string, Film | null>>({});
   let tmdb = $state(false); // turned on, and there is a key
   let looking = 0; // the round of questions under way
+  let asking: Promise<void> = Promise.resolve();
+  let note = $state<string | null>(null);
   let showing = $state<{ card: string; title: string; series: boolean } | null>(null);
   const series = $derived(page.cards.find((c) => c.key === openKey) ?? null);
 
@@ -37,7 +39,7 @@
     page = (await send("get_library")) as Page;
     if (filter !== null && !chips(page.cards).some(([, f]) => f === filter)) filter = null;
     readLengths(page.cards.filter((c) => !c.series).map((c) => c.videos[0].path));
-    readFilms();
+    asking = readFilms();
   }
 
   // one at a time, each card filling in as its answer comes; hidden categories are not asked about
@@ -62,7 +64,7 @@
   // the language decides what comes back
   $effect(() => {
     i18n.lang;
-    untrack(() => { if (page.cards.length) readFilms(); });
+    untrack(() => { if (page.cards.length) asking = readFilms(); });
   });
   export function back() {
     if (managing) managing = false;
@@ -71,6 +73,7 @@
   /** The first page: every category, from the top. */
   export function home() {
     managing = false;
+    note = null;
     menu = null;
     subtitling = null;
     deleting = null;
@@ -97,11 +100,29 @@
   }
 
   async function choose(next: string | null) {
+    note = null;
     scrolled[filter ?? "*"] = scroller.scrollTop;
     filter = next;
     openKey = null;
     await tick();
     scroller.scrollTop = scrolled[next ?? "*"] ?? 0;
+  }
+
+  /** Films with no category yet take their genre; folders, rules and the viewer's own choices stay. */
+  async function sortByGenre() {
+    if (working !== null) return;
+    problem = note = null;
+    working = t("กำลังจัดหมวดจาก TMDB…");
+    try {
+      await asking;
+      const cards = page.cards.filter((c) => c.category === null).map((c) => (c.series ? c.key : c.videos[0].path));
+      const sorted = (await send("sort_by_genre", { cards, language: tmdbLanguage(i18n.lang) })) as number;
+      note = sorted ? t("จัดหมวดแล้ว {n} เรื่อง", { n: sorted }) : t("ไม่มีเรื่องที่จัดหมวดได้ (ต้องยังไม่มีหมวด และ TMDB รู้จัก)");
+      await reload();
+    } catch (e) {
+      problem = String(e);
+    }
+    working = null;
   }
 
   async function addFolder() {
@@ -205,6 +226,7 @@
         <div class="dropdown" role="menu">
           <button role="menuitem" disabled={working !== null} onclick={() => manage(sortByAi)}>{t("AI แยกหมวด")}</button>
           <button role="menuitem" disabled={working !== null} onclick={() => manage(nameByAi)}>{t("AI ตั้งชื่อ")}</button>
+          {#if tmdb}<button role="menuitem" disabled={working !== null} onclick={() => manage(sortByGenre)}>{t("จัดหมวดจาก TMDB")}</button>{/if}
           <hr />
           <button role="menuitem" onclick={() => manage(editCategories)}><Icon name="edit" size={16} />{t("แก้ไฟล์หมวด")}</button>
           <button role="menuitem" onclick={() => manage(reload)}><Icon name="refresh" size={16} />{t("โหลดหมวดใหม่")}</button>
@@ -220,6 +242,7 @@
   </nav>
   {#if page.error}<p class="problem">{t(page.error)}</p>{/if}
   {#if problem}<p class="problem">{t(problem)}</p>{/if}
+  {#if note}<p>{note}</p>{/if}
   {#if page.missing.length}<p class="problem">{t("ไม่พบโฟลเดอร์ {list} (ต่อไดรฟ์แล้วหรือยัง)", { list: page.missing.join(", ") })}</p>{/if}
 
   <div class="body">
@@ -227,7 +250,7 @@
       {#if page.folders.length && page.cards.length === 0}<p class="empty">{t("ยังไม่มีวิดีโอในโฟลเดอร์ที่เลือกไว้")}</p>{/if}
       {#each sections(page.cards, filter) as section (section.title)}
         {#if section.title}<h2>{section.title}</h2>{/if}
-        <Cards tiles={section.cards.map(tile)} {lengths} slide={section.title !== null} />
+        <Cards tiles={section.cards.map(tile)} {lengths} slide={section.title !== null} tall={tmdb} />
       {/each}
     </main>
     {#if series}

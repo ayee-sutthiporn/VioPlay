@@ -1,7 +1,7 @@
 //! Asks TMDB about the films on the main page, when the viewer turns that on. Only the title and year of a film are sent;
 //! nothing about a film in the secret room ever is.
 
-use crate::{library::roots, session::{data_folder, Session}};
+use crate::{library::{change_catalog, load_catalog, roots}, session::{data_folder, Session}};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::Serialize;
 use std::{fs, io::Read, path::{Path, PathBuf}, sync::Mutex, time::Duration};
@@ -28,7 +28,7 @@ static CACHE: Mutex<()> = Mutex::new(());
 pub struct View {
     #[serde(flatten)]
     info: Info,
-    /// The wide picture for the card, as a data URL.
+    /// The poster for the card, as a data URL.
     picture: Option<String>,
 }
 
@@ -126,7 +126,7 @@ fn image(path: &str, size: &str) -> Option<String> {
 }
 
 fn view(info: Info) -> View {
-    let picture = info.backdrop.as_deref().and_then(|p| image(p, "w300"));
+    let picture = info.poster.as_deref().and_then(|p| image(p, "w342"));
     View { info, picture }
 }
 
@@ -146,7 +146,7 @@ pub async fn film_info(
     let Some(key) = key(&session).filter(|_| allowed(&session, &card)) else { return Ok(None) };
     blocking(move || {
         let Some(query) = tmdb::query(&title, series) else { return Ok(None) };
-        let asked = format!("{language}|{}|{}|{}", query.tv, query.year.unwrap_or(0), query.text);
+        let asked = format!("2|{language}|{}|{}|{}", query.tv, query.year.unwrap_or(0), query.text);
         let known = change(|c| c.known(&card, &asked));
         let info = match known {
             Some(info) => info,
@@ -187,6 +187,37 @@ pub async fn film_choose(session: State<'_, Session>, card: String, info: Option
         info.map(view)
     })
     .await
+}
+
+/// Gives each of these cards its leading genre as category, unless it has one the viewer chose. Only the app's own
+/// catalog changes. Returns how many were sorted.
+#[tauri::command]
+pub async fn sort_by_genre(session: State<'_, Session>, cards: Vec<String>, language: String) -> Result<usize, String> {
+    if key(&session).is_none() {
+        return Ok(0);
+    }
+    let cards: Vec<String> = cards.into_iter().filter(|c| allowed(&session, c)).collect();
+    blocking(move || {
+        let cache: Cache = store::load(&cache_file());
+        let catalog = load_catalog();
+        let found: Vec<(String, &str)> = cards
+            .into_iter()
+            .filter(|card| catalog.get(card).category.is_none())
+            .filter_map(|card| {
+                let name = cache.info(&card)?.genres.iter().find_map(|g| tmdb::genre_name(*g, &language))?;
+                Some((card, name))
+            })
+            .collect();
+        change_catalog(|c| {
+            for (card, name) in &found {
+                let mut entry = c.get(card);
+                entry.category = Some(name.to_string());
+                c.set(card, entry);
+            }
+        })?;
+        Ok(found.len())
+    })
+    .await?
 }
 
 #[tauri::command]

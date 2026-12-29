@@ -46,7 +46,7 @@ The main page shows the videos of the folders you choose, and their sub-folders,
 
 ### Film information (TMDB, optional)
 
-Turn it on under Settings › General to see posters, year, score and summary. **The titles and years of the films on the main page are then sent to [TMDB](https://www.themoviedb.org).** Films in the secret room and in hidden categories are never sent. A wrong match can be replaced or removed from the card's **Film information**. A build without its own key asks for yours.
+Turn it on under Settings › General to see posters, year, score and summary. **Categories › Sort by TMDB genre** then gives each uncategorized film its leading genre, inside the app only. **The titles and years of the films on the main page are then sent to [TMDB](https://www.themoviedb.org).** Films in the secret room and in hidden categories are never sent. A wrong match can be replaced or removed from the card's **Film information**. A build without its own key asks for yours.
 
 This product uses the TMDB API but is not endorsed or certified by TMDB.
 
