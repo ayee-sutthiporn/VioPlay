@@ -7,6 +7,7 @@ mod pictures;
 mod secret;
 mod session;
 mod subtitles;
+mod update;
 mod windows;
 
 use tauri::{Emitter, Manager};
@@ -24,6 +25,7 @@ fn main() {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let video = windows::setup(app)?;
             app.manage(windows::Video(video));
@@ -47,7 +49,8 @@ fn main() {
             session::set_audio_mode, session::add_subtitle, session::audio_devices, library::set_card, library::card_entry,
             secret::secret_state, secret::secret_unlock, secret::secret_lock, secret::secret_cards, secret::put_away,
             secret::take_out, secret::encrypt, secret::stow_films, ai::ai_sort, ai::ai_name, ai::ai_models, association::association_state, association::set_association, subtitles::subtitle_sources, subtitles::subtitle_start, subtitles::subtitle_cancel,
-            subtitles::subtitle_exists, subtitles::subtitle_delete
+            subtitles::subtitle_exists, subtitles::subtitle_delete,
+            update::app_version, update::check_update, update::install_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running VioPlay");

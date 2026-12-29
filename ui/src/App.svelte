@@ -13,6 +13,7 @@
   import PicturePanel from "./lib/PicturePanel.svelte";
   import SecretRoom from "./lib/SecretRoom.svelte";
   import SubtitleProgress from "./lib/SubtitleProgress.svelte";
+  import UpdateBanner from "./lib/UpdateBanner.svelte";
 
   let view = $state<Snapshot>(empty);
   let settings = $state<Settings>({
@@ -240,6 +241,7 @@
   <SettingsPanel {settings} onClose={(saved) => { if (saved) settings = saved; showSettings = false; }} />
 {/if}
 <SubtitleProgress low={screen !== "player"} {secret} />
+<UpdateBanner hidden={screen !== "library"} />
 
 <style>
   :global(body) { color: #fff; font: 14px/1.5 "Noto Sans Thai Variable", "Segoe UI", sans-serif; overflow: hidden; user-select: none;

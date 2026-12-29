@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import { send, type Settings } from "./api";
+  import { checkUpdate, installUpdate, update } from "./update.svelte";
 
   let { settings, onClose }: { settings: Settings; onClose: (saved: Settings | null) => void } = $props();
   // svelte-ignore state_referenced_locally
@@ -29,7 +30,7 @@
     claude: settings.subtitle_claude_model,
     whisper: settings.whisper_model ?? "",
   });
-  const tabs = ["เล่นวิดีโอ", "ซับ", "AI", "Windows"];
+  const tabs = ["เล่นวิดีโอ", "ซับ", "AI", "Windows", "เกี่ยวกับ"];
   let tab = $state(tabs[0]);
   let models = $state<string[]>([]);
   let modelNote = $state("");
@@ -48,8 +49,10 @@
   }
   let devices = $state<{ id: string; name: string }[]>([]);
   let associated = $state(false);
+  let version = $state("");
   let associatedBefore = false;
   onMount(() => {
+    send("app_version").then((v) => (version = v as string));
     send("audio_devices").then((found) => (devices = found as typeof devices));
     send("association_state").then((on) => (associated = associatedBefore = on as boolean));
   });
@@ -142,6 +145,17 @@
       {/if}
       <label>โมเดลถอดเสียง (เว้นว่าง = ตัวที่มากับแอป)<input type="text" bind:value={draft.whisper} /></label>
       <div class="load"><button onclick={pickWhisper}>เลือกไฟล์โมเดล…</button></div>
+    {:else if tab === "เกี่ยวกับ"}
+      <h3>VioPlay เวอร์ชัน {version}</h3>
+      {#if update.percent !== null}
+        <p>กำลังดาวน์โหลดเวอร์ชัน {update.version} … {update.percent}%</p>
+      {:else}
+        <div class="load"><button onclick={() => checkUpdate(true)}>ตรวจหาอัปเดต</button><span>{update.note}</span></div>
+        {#if update.version}
+          <div class="load"><span>มีเวอร์ชัน {update.version}</span><button onclick={installUpdate}>อัปเดตเลย</button></div>
+          <p class="notes">{update.notes}</p>
+        {/if}
+      {/if}
     {:else}
       <label class="check"><input type="checkbox" bind:checked={associated} />ใช้ VioPlay เปิดไฟล์วิดีโอ (mp4, mkv, avi, mov)</label>
       <p class="hint">หลังบันทึก เลือก VioPlay ใน ตั้งค่า Windows › แอป › แอปเริ่มต้น</p>
@@ -169,6 +183,7 @@
   .load { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; font-size: 12px; }
   .hint { margin: -6px 0 12px; font-size: 12px; opacity: 0.7; }
   h3 { margin: 4px 0 8px; font-size: 14px; }
+  .notes { white-space: pre-line; font-size: 13px; opacity: 0.85; }
   input[type="checkbox"] { accent-color: #7c5cff; }
   .buttons { display: flex; justify-content: flex-end; gap: 8px; }
   button { border: 0; border-radius: 16px; padding: 8px 18px; color: #fff; background: #3a365a; cursor: pointer; }

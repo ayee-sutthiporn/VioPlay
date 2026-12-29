@@ -2,7 +2,12 @@
 Unicode true
 !include "MUI2.nsh"
 
-!define APP "VioPlay"
+!include "FileFunc.nsh"
+
+; another name lets an update be tried out without touching the real installation
+!ifndef APP
+  !define APP "VioPlay"
+!endif
 !define UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP}"
 
 Name "${APP}"
@@ -22,9 +27,31 @@ VIAddVersionKey "LegalCopyright" "${APP}"
 !define MUI_UNICON "${ICON}"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\vioplay.exe"
 
+; the app updating itself passes /P /R /UPDATE: no questions, only the progress, then the app again
+Var Passive
+Var Updating
+Var Restart
+
+!macro Flag NAME VAR
+  ClearErrors
+  ${GetOptions} $R0 "${NAME}" $R1
+  ${IfNot} ${Errors}
+    StrCpy ${VAR} "1"
+  ${EndIf}
+!macroend
+
+Function SkipWhenPassive
+  ${If} $Passive == "1"
+    Abort
+  ${EndIf}
+FunctionEnd
+
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipWhenPassive
 !insertmacro MUI_PAGE_WELCOME
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipWhenPassive
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_INSTFILES
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipWhenPassive
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
@@ -32,6 +59,19 @@ VIAddVersionKey "LegalCopyright" "${APP}"
 
 Section "${APP}" Program
   SectionIn RO
+  ; the app that asked for the update takes a moment to end, and its files cannot be replaced until then
+  ${If} $Updating == "1"
+    StrCpy $2 0
+    ${Do}
+      ClearErrors
+      Delete "$INSTDIR\vioplay.exe"
+      ${IfNot} ${Errors}
+        ${Break}
+      ${EndIf}
+      Sleep 500
+      IntOp $2 $2 + 1
+    ${LoopUntil} $2 >= 30
+  ${EndIf}
   SetOutPath "$INSTDIR"
   File /r "${STAGE}\*"
   WriteUninstaller "$INSTDIR\uninstall.exe"
@@ -50,8 +90,28 @@ Section "${APP}" Program
 SectionEnd
 
 Section "ไอคอนบนเดสก์ท็อป" Desktop
-  CreateShortcut "$DESKTOP\${APP}.lnk" "$INSTDIR\vioplay.exe"
+  ; an update leaves a shortcut that was never wanted, or was thrown away, gone
+  ${If} $Updating != "1"
+  ${OrIf} ${FileExists} "$DESKTOP\${APP}.lnk"
+    CreateShortcut "$DESKTOP\${APP}.lnk" "$INSTDIR\vioplay.exe"
+  ${EndIf}
 SectionEnd
+
+Function .onInit
+  ${GetParameters} $R0
+  !insertmacro Flag "/P" $Passive
+  !insertmacro Flag "/UPDATE" $Updating
+  !insertmacro Flag "/R" $Restart
+  ${If} $Passive == "1"
+    SetAutoClose true
+  ${EndIf}
+FunctionEnd
+
+Function .onInstSuccess
+  ${If} $Restart == "1"
+    Exec '"$INSTDIR\vioplay.exe"'
+  ${EndIf}
+FunctionEnd
 
 ; the file associations are the app's (core\src\association.rs); only those that point at this copy are taken away
 !macro Forget EXT
