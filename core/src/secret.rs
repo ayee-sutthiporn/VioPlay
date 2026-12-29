@@ -55,6 +55,42 @@ pub fn shut_room() {
     *opened() = None;
 }
 
+/// Tests that open the room take turns: there is only one.
+#[cfg(test)]
+pub fn one_room() -> MutexGuard<'static, ()> {
+    static TURN: Mutex<()> = Mutex::new(());
+    TURN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The number a folder of films put away goes by: the same every time for the same place, and no list of likely
+/// names can be tried against it without the lock file.
+pub fn folder_name(lock: &Lock, place: &str) -> Option<String> {
+    let (_, salt) = lock.seal_key()?;
+    let mut name = [0; 8];
+    Argon2::default().hash_password_into(place.to_lowercase().as_bytes(), &salt, &mut name).ok()?;
+    Some(hex(name))
+}
+
+/// A name only the room can read back. Sealing it asks for no password.
+pub fn seal_name(lock: &Lock, name: &str) -> Option<Vec<u8>> {
+    let (public, salt) = lock.seal_key()?;
+    let sealed = public.seal(&mut crypto_box::aead::OsRng, name.as_bytes()).ok()?;
+    Some([salt.to_vec(), sealed].concat())
+}
+
+/// None while the room is shut or its password does not fit.
+pub fn open_name(sealed: &[u8]) -> Option<String> {
+    let (salt, sealed) = sealed.split_at_checked(vault::SALT)?;
+    let salt: [u8; vault::SALT] = salt.try_into().ok()?;
+    let mut guard = opened();
+    let room = guard.as_mut()?;
+    if !room.keys.contains_key(&salt) {
+        let key = derive(room.password.as_deref()?, &salt)?;
+        room.keys.insert(salt, key);
+    }
+    String::from_utf8(room.keys.get(&salt)?.unseal(sealed).ok()?).ok()
+}
+
 /// What an encrypted film holds, while the room is open and its password fits.
 pub fn meta(path: &Path) -> Option<Meta> {
     if !has_extension(path) {
@@ -397,6 +433,7 @@ mod tests {
     // one test for everything that needs the room, which there is only one of
     #[test]
     fn a_film_is_encrypted_with_its_subtitles_and_comes_back_as_it_was() {
+        let _turn = one_room();
         let dir = tempfile::tempdir().unwrap();
         let at = |name: &str| dir.path().join(name);
         let film: Vec<u8> = (0..300).map(|i| i as u8).collect();

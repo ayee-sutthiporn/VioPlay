@@ -105,9 +105,18 @@ pub async fn secret_cards(room: State<'_, Room>, session: State<'_, Session>) ->
         return Ok(Vec::new());
     }
     let (chosen, history) = session.ask(|p| (p.settings.main_folder.clone(), p.history.clone())).unwrap_or_default();
-    tauri::async_runtime::spawn_blocking(move || with_progress(library::put_away(&main_folder(chosen)), &history))
-        .await
-        .map_err(|e| e.to_string())
+    let folder = main_folder(chosen);
+    // folders put there before their names were hidden get numbers now that the room can tell what is what
+    if let Ok(lock) = sealing_lock() {
+        let at = folder.clone();
+        for (from, to) in blocking(move || stow::conceal_names(&at, &lock)).await? {
+            let _ = ai_subtitles::moved(&subtitle_store(), &from, &to);
+            session.forget_picture(&from);
+            session.moved(from, to);
+        }
+    }
+    let history = session.ask(|p| p.history.clone()).unwrap_or(history);
+    blocking(move || with_progress(library::put_away(&folder), &history)).await
 }
 
 fn root(session: &Session) -> PathBuf {
@@ -115,9 +124,9 @@ fn root(session: &Session) -> PathBuf {
 }
 
 /// Moves a film put away into the hidden folder; what the app keeps about it follows.
-async fn stowed(root: &Path, film: &Path) -> Result<Option<PathBuf>, String> {
+async fn stowed(root: &Path, film: &Path, lock: std::sync::Arc<secret::Lock>) -> Result<Option<PathBuf>, String> {
     let (folder, from) = (root.to_path_buf(), film.to_path_buf());
-    let Ok(kept) = blocking(move || stow::into(&folder, &from)).await? else { return Ok(None) };
+    let Ok(kept) = blocking(move || stow::into(&folder, &from, &lock)).await? else { return Ok(None) };
     let _ = ai_subtitles::moved(&subtitle_store(), film, &kept);
     Ok(Some(kept))
 }
@@ -155,11 +164,11 @@ pub async fn put_away(
     for path in paths.iter().map(PathBuf::from) {
         jobs.stop(Some(&path));
         session.forget_picture(&path);
-        let (from, lock) = (path.clone(), lock.clone());
-        match blocking(move || secret::hide(&from, made(&from).as_deref(), &lock)).await? {
+        let (from, sealing) = (path.clone(), lock.clone());
+        match blocking(move || secret::hide(&from, made(&from).as_deref(), &sealing)).await? {
             Ok(hidden) => {
                 change_catalog(|c| c.set(&path.to_string_lossy(), Entry::default()))?;
-                let kept = stowed(&root, &hidden).await?;
+                let kept = stowed(&root, &hidden, lock.clone()).await?;
                 left += usize::from(kept.is_none());
                 session.moved(path, kept.unwrap_or(hidden));
             }
@@ -186,10 +195,10 @@ pub async fn encrypt(room: State<'_, Room>, session: State<'_, Session>, paths: 
     let root = root(&session);
     let mut failed = 0;
     for path in paths.iter().map(PathBuf::from).filter(|p| secret::is_secret(p)) {
-        let (from, lock) = (path.clone(), lock.clone());
-        match blocking(move || secret::hide(&from, made(&from).as_deref(), &lock)).await? {
+        let (from, sealing) = (path.clone(), lock.clone());
+        match blocking(move || secret::hide(&from, made(&from).as_deref(), &sealing)).await? {
             Ok(hidden) => {
-                let kept = stowed(&root, &hidden).await?;
+                let kept = stowed(&root, &hidden, lock.clone()).await?;
                 session.moved(path, kept.unwrap_or(hidden));
             }
             Err(_) => failed += 1,
@@ -209,12 +218,13 @@ pub async fn stow_films(
     if !room.is_open() {
         return Ok(());
     }
+    let lock = std::sync::Arc::new(sealing_lock()?);
     let root = root(&session);
     let mut failed = 0;
     for path in paths.iter().map(PathBuf::from).filter(|p| secret::is_secret(p)) {
         jobs.stop(Some(&path));
         session.forget_picture(&path);
-        match stowed(&root, &path).await? {
+        match stowed(&root, &path, lock.clone()).await? {
             Some(kept) => session.moved(path, kept),
             None => failed += 1,
         }
@@ -265,7 +275,7 @@ pub async fn take_out(
             Err(_) => {
                 // it stays put away, so it goes back into the hidden folder
                 if back != path {
-                    let _ = stow::into(&root, &back);
+                    let _ = sealing_lock().map(|lock| stow::into(&root, &back, &lock));
                 }
                 failed += 1
             }
