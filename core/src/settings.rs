@@ -37,6 +37,8 @@ pub struct Settings {
     pub ai_enabled: bool,
     pub ai_endpoint: String,
     pub ai_model: Option<String>,
+    /// Claude searches the web for a title's Thai name; the title and year then leave this computer.
+    pub ai_web_names: bool,
     /// "ollama" or "claude": who translates subtitles.
     pub translator: String,
     pub subtitle_ollama_model: Option<String>,
@@ -71,6 +73,7 @@ impl Default for Settings {
             ai_enabled: false,
             ai_endpoint: "http://localhost:11434".into(),
             ai_model: None,
+            ai_web_names: false,
             translator: "ollama".into(),
             subtitle_ollama_model: None,
             subtitle_claude_model: "sonnet".into(),
@@ -153,6 +156,10 @@ pub struct Prefs {
     pub picture_mode: String,
     pub audio_mode: String,
     pub hdr_to_sdr: bool,
+    /// Songs only: play them in a mixed-up order.
+    pub shuffle: bool,
+    /// Songs only: "off", "all" or "one".
+    pub repeat: String,
 }
 
 impl Default for Prefs {
@@ -161,9 +168,12 @@ impl Default for Prefs {
             volume: 100, muted: false, rate: 1.0, subtitles_on: None, subtitle_language: None,
             audio_language: None, playlist_open: false, playlist_width: 340.0,
             aspect: "auto".into(), adjust: [1.0; 4], picture_mode: "standard".into(), audio_mode: "normal".into(), hdr_to_sdr: false,
+            shuffle: false, repeat: "off".into(),
         }
     }
 }
+
+pub const REPEATS: [&str; 3] = ["off", "all", "one"];
 
 impl Prefs {
     pub fn clamp(&mut self) {
@@ -171,6 +181,9 @@ impl Prefs {
         self.adjust = crate::picture::clamp_adjust(self.adjust);
         self.rate = if self.rate.is_finite() { self.rate.clamp(0.25, 2.0) } else { 1.0 };
         self.playlist_width = self.playlist_width.clamp(240.0, 640.0);
+        if !REPEATS.contains(&self.repeat.as_str()) {
+            self.repeat = "off".into();
+        }
     }
 }
 

@@ -29,6 +29,15 @@ A video player and film library for Windows, built with Rust, Tauri 2, Svelte 5 
 - Thumbnail preview while pointing at the seek bar
 - Can be registered as a video player in Windows, with a file icon per extension
 
+### Music
+
+- Opening `mp3`, `flac`, `m4a`, `aac`, `wav`, `ogg`, `opus` or `wma` turns the window into a tall music player: cover, title, artist and album from the file (or `cover` / `folder` picture beside it), waves that move with the sound, and the songs of the folder
+- Wave styles: bars, mirrored bars, a wave line, a circle around the cover, the waveform of the whole track (click to jump), or none; six colours. Click to change style, right-click to choose
+- Songs follow one another, with shuffle and repeat (all or one); the size you give the window is remembered
+- Drag the heading of the song list to pull it into a window of its own: it snaps to the left or right of the player and moves and minimises with it; drop it on the foot of the player (or double-click the heading) to put it back
+- The waves are worked out by ffmpeg on your machine; nothing about your music is sent anywhere
+- Can be registered for music files separately from video files
+
 ### Library
 
 The main page shows the videos of the folders you choose, and their sub-folders, as cards. They can be on several drives; one that is not plugged in is skipped with a note. Browsing never changes, moves or deletes a file.
@@ -46,7 +55,7 @@ The main page shows the videos of the folders you choose, and their sub-folders,
 
 ### Film information (TMDB, optional)
 
-Turn it on under Settings › General to see posters, year, score and summary. The side menu then sorts the library into Movies, Series, Cartoons and Others, each narrowed by genre, country (from the original language), film collection or keyword. Your own categories are kept and come back when TMDB is turned off. **The titles and years of the films on the main page are then sent to [TMDB](https://www.themoviedb.org).** Films in the secret room and in hidden categories are never sent. Clicking a card then opens the film's page, with its summary, cast and director; the button on the card plays at once. A wrong match can be replaced or removed on that page. A build without its own key asks for yours.
+Turn it on under Settings › General to see posters, year, score and summary. The side menu then sorts the library into Movies, Series, Cartoons and Others, each narrowed by genre, country (from the original language), film collection or keyword. Titles can also be ranked by their TMDB score, and a card can take TMDB's title as its name. An optional setting lets Claude CLI search the web for a Thai title TMDB lacks; the title and year are then sent to Anthropic, never for hidden categories or the secret room. Your own categories are kept and come back when TMDB is turned off. **The titles and years of the films on the main page are then sent to [TMDB](https://www.themoviedb.org).** Films in the secret room and in hidden categories are never sent. Clicking a card then opens the film's page, with its summary, cast and director; the button on the card plays at once. A wrong match can be replaced or removed on that page. A build without its own key asks for yours.
 
 This product uses the TMDB API but is not endorsed or certified by TMDB.
 

@@ -19,12 +19,13 @@ pub struct Pictures {
 }
 
 /// FFmpeg beside the app, else whatever the system finds.
-fn ffmpeg_path() -> PathBuf {
+/// ffmpeg or ffprobe: the one installed beside the app, or else the one on the PATH.
+pub(crate) fn tool(name: &str) -> PathBuf {
     std::env::current_exe()
         .ok()
-        .and_then(|exe| exe.parent().map(|f| f.join("ffmpeg.exe")))
+        .and_then(|exe| exe.parent().map(|f| f.join(format!("{name}.exe"))))
         .filter(|f| f.is_file())
-        .unwrap_or_else(|| "ffmpeg".into())
+        .unwrap_or_else(|| name.into())
 }
 
 fn take(capture: &Mutex<Option<Capture>>, video: &Path, at_ms: i64) -> Option<Vec<u8>> {
@@ -34,7 +35,7 @@ fn take(capture: &Mutex<Option<Capture>>, video: &Path, at_ms: i64) -> Option<Ve
         }
         capture.as_ref()?.jpeg(video, at_ms)
     });
-    found.or_else(|| ffmpeg::jpeg(&ffmpeg_path(), video, at_ms))
+    found.or_else(|| ffmpeg::jpeg(&tool("ffmpeg"), video, at_ms))
 }
 
 fn url(jpeg: Vec<u8>) -> String {

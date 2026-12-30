@@ -8,7 +8,7 @@ use std::{
         mpsc::{self, RecvTimeoutError, Sender},
         Mutex,
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use vioplay_core::{
@@ -95,6 +95,8 @@ impl Session {
             let _ = ready.send(true);
             let mut player = Player::new(engine, settings, prefs, store::load(&data.join("history.json")));
             player.subtitle_store = Some(data.join("subtitles"));
+            // so that shuffling differs from run to run
+            player.seed = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_nanos() as u64);
             let clock = Instant::now();
             loop {
                 let message = rx.recv_timeout(Duration::from_millis(200));
@@ -166,10 +168,14 @@ impl Session {
                     if let Some(known) = cache.lock().ok().and_then(|c| c.get(file)) {
                         return Some(known);
                     }
-                    if engine.is_none() {
-                        engine = VlcEngine::new(&libvlc, 0, &[]).ok();
-                    }
-                    let length = engine.as_ref().and_then(|e| e.duration_ms(file));
+                    let length = if playlist::is_audio(file) {
+                        crate::music::duration_ms(file)
+                    } else {
+                        if engine.is_none() {
+                            engine = VlcEngine::new(&libvlc, 0, &[]).ok();
+                        }
+                        engine.as_ref().and_then(|e| e.duration_ms(file))
+                    };
                     if let (Some(length), Ok(mut cache)) = (length, cache.lock()) {
                         cache.put(file, length);
                         added = true;
@@ -267,6 +273,27 @@ pub fn select_subtitle(session: State<Session>, id: i32) {
 #[tauri::command]
 pub fn step(session: State<Session>, offset: i32) {
     session.send(move |player, now| player.step(offset, now));
+}
+
+#[tauri::command]
+pub fn jump(session: State<Session>, index: usize) {
+    session.send(move |player, now| player.jump(index, now));
+}
+
+#[tauri::command]
+pub fn set_shuffle(session: State<Session>, on: bool) {
+    session.send(move |player, _| {
+        player.set_shuffle(on);
+        let _ = store::save(&data_folder().join("player.json"), &player.prefs);
+    });
+}
+
+#[tauri::command]
+pub fn set_repeat(session: State<Session>, mode: String) {
+    session.send(move |player, _| {
+        player.set_repeat(&mode);
+        let _ = store::save(&data_folder().join("player.json"), &player.prefs);
+    });
 }
 
 #[tauri::command]

@@ -22,7 +22,7 @@ impl Room {
 
     /// What may be played or pictured now: films put away only while the room is open.
     pub(crate) fn allows(&self, video: &Path) -> bool {
-        playlist::is_video(video) || (secret::is_secret(video) && self.is_open())
+        playlist::is_video(video) || playlist::is_audio(video) || (secret::is_secret(video) && self.is_open())
     }
 }
 

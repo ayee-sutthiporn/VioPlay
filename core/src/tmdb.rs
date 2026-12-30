@@ -120,6 +120,9 @@ pub struct Details {
     /// The language it was made in, as TMDB writes it ("ja").
     #[serde(default)]
     pub language: String,
+    /// The title in that language.
+    #[serde(default)]
+    pub original: String,
     /// The set of films it is one of.
     #[serde(default)]
     pub collection: Option<String>,
@@ -207,6 +210,7 @@ pub fn details(json: &str, tv: bool) -> Option<Details> {
         directors,
         cast,
         language: text(&value["original_language"]).unwrap_or_default(),
+        original: text(&value[if tv { "original_name" } else { "original_title" }]).unwrap_or_default(),
         collection: text(&value["belongs_to_collection"]["name"]),
         // films and shows list them under different names
         keywords: list(&value["keywords"][if tv { "results" } else { "keywords" }]).iter().filter_map(|k| text(&k["name"])).collect(),
@@ -226,6 +230,7 @@ static TAGS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\b(480p|720p|1080p|2160p|4k|uhd|blu-?ray|brrip|bdrip|web-?dl|webrip|hdtv|dvdrip|hdrip|x26[45]|h26[45]|hevc|remux|season \d+|s\d{1,2}(e\d+)?|ep ?\d+|e\d{2,})\b|พากย์|ซับไทย|บรรยายไทย|ตอนที่|ซีซั่น")
         .expect("pattern")
 });
+static PAIR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*([^(\[{]+?)\s*\(([^()]*[^\d\s()][^()]*)\)").expect("pattern"));
 static NUMBER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d+").expect("pattern"));
 
 /// The title and year in a file or folder name; None when nothing is left to search for.
@@ -262,7 +267,26 @@ pub fn queries(name: &str, series: bool) -> Vec<Query> {
             tries.push(again(start, full.year));
         }
     }
+    // "ชื่อไทย (Original title) (year)", as cards are named: each title is searched by itself
+    if let Some(pair) = PAIR.captures(name) {
+        for text in [&pair[2], &pair[1]] {
+            if let Some(found) = query(text, full.tv) {
+                tries.push(again(&found.text, full.year));
+            }
+        }
+    }
     tries.insert(0, full);
+    tries
+}
+
+/// The card's name first, which the viewer may have set to put a match right; then what its files call it.
+pub fn queries_for(name: &str, file: &str, series: bool) -> Vec<Query> {
+    let mut tries = queries(name, series);
+    for query in queries(file, series) {
+        if !tries.contains(&query) {
+            tries.push(query);
+        }
+    }
     tries
 }
 
@@ -411,6 +435,22 @@ mod tests {
                            ("Paper Kite Monogatari", Some(2026))]);
         assert_eq!(queries("Night - Day", false).len(), 1);
         assert!(queries("1080p", false).is_empty());
+    }
+
+    #[test]
+    fn a_name_with_both_titles_is_searched_by_each() {
+        let tried: Vec<(String, Option<u32>)> = queries("ว่าว (Paper Kite) (2019)", false).into_iter().map(|q| (q.text, q.year)).collect();
+        for wanted in [("Paper Kite", Some(2019)), ("ว่าว", Some(2019))] {
+            assert!(tried.contains(&(wanted.0.to_string(), wanted.1)), "{wanted:?} in {tried:?}");
+        }
+        assert!(queries("ว่าว (Paper Kite)", false).iter().any(|q| q.text == "Paper Kite" && q.year.is_none()));
+    }
+
+    #[test]
+    fn a_renamed_card_that_finds_nothing_is_searched_by_its_file() {
+        let tried: Vec<String> = queries_for("My own words", "Paper.Kite.2019.1080p", false).into_iter().map(|q| q.text).collect();
+        assert_eq!(tried, ["My own words", "Paper Kite", "Paper Kite"]);
+        assert_eq!(queries_for("Sky", "Sky", false).len(), 1);
     }
 
     #[test]

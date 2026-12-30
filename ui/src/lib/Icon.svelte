@@ -21,11 +21,15 @@
   import gear from "@phosphor-icons/core/regular/gear.svg?raw";
   import down from "@phosphor-icons/core/regular/caret-down.svg?raw";
 
+  import shuffle from "@phosphor-icons/core/fill/shuffle-fill.svg?raw";
+  import repeat from "@phosphor-icons/core/fill/repeat-fill.svg?raw";
+  import repeatOnce from "@phosphor-icons/core/fill/repeat-once-fill.svg?raw";
+  import notes from "@phosphor-icons/core/fill/music-notes-fill.svg?raw";
   import menu from "@phosphor-icons/core/regular/list.svg?raw";
   import search from "@phosphor-icons/core/regular/magnifying-glass.svg?raw";
 
   const icons = {
-    menu, search,
+    menu, search, shuffle, repeat, "repeat-once": repeatOnce, notes,
     backward, forward, play, pause, speaker, "speaker-off": speakerOff, folder, "folder-open": folderOpen, list, settings,
     expand, shrink, film, refresh, edit, left, right, sliders, gear, down,
   };

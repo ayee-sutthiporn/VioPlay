@@ -2,6 +2,37 @@
 
 แต่ละหัวข้อคือข้อความที่ผู้ใช้เห็นตอนแอปแจ้งว่ามีรุ่นใหม่ เขียนหัวข้อของรุ่นนั้นก่อนรัน `scripts\release.ps1` โดยแยก `### th` `### en` `### zh` แอปจะแสดงภาษาที่ผู้ใช้เลือก
 
+## 0.9.0
+### th
+- เครื่องเล่นเพลง: เปิดไฟล์เสียง (mp3, flac, m4a, aac, wav, ogg, opus, wma) แล้วได้หน้าต่างแนวตั้ง มีปก คลื่นตามจังหวะเพลง 5 แบบ 6 สี และรายการเพลงในโฟลเดอร์ สุ่มและเล่นซ้ำได้ ลากรายการเพลงแยกเป็นหน้าต่างติดข้างได้ และเลือกให้ VioPlay เปิดไฟล์เพลงได้ในตั้งค่า
+- เมนูบนหน้าหลักเหลือเท่าที่ใช้ ปุ่มแก้ไฟล์หมวดย้ายไปที่ตั้งค่า › ทั่วไป
+- เมนู “ตั้งชื่อใหม่ทั้งหมด”
+- ตั้งชื่อแบบ ชื่อไทย (ชื่อต้นฉบับ) (ปี) จาก TMDB และเลือกให้ Claude ค้นเว็บหาชื่อไทยได้
+- ให้ AI ตั้งชื่อแล้วได้ชื่อเดิม จะมีข้อความบอก
+- แถบเลื่อนแบบใหม่ บางและเข้ากับแอป
+- เรียงอันดับตามคะแนน TMDB ได้ พร้อมเลขอันดับบนการ์ด
+- เมนูข้างแยกสีหมวดใหญ่และหัวข้อย่อย อ่านง่ายขึ้น
+
+### en
+- A music player: songs (mp3, flac, m4a, aac, wav, ogg, opus, wma) open in a tall window with the cover, five styles of moving waves in six colours and the songs of the folder, with shuffle and repeat; the song list can be dragged out into a window of its own that snaps to the player. The settings can have VioPlay open music files
+- A shorter menu on the main page; the category file is now under Settings › General
+- Rename all cards at once
+- Name cards from TMDB, and optionally let Claude search the web for a Thai title
+- A message when the AI gives a card the name it already has
+- Slimmer scrollbars that match the app
+- Sort by TMDB score, with each place shown on its card
+- The side menu colours its categories and the choices under them, so the levels read apart
+
+### zh
+- 音乐播放器：打开音频文件（mp3、flac、m4a、aac、wav、ogg、opus、wma）时显示竖版窗口，包含封面、五种随音乐跳动的波形（六种颜色）和文件夹内的歌曲，支持随机和循环播放；歌曲列表可拖出为独立窗口并吸附在播放器旁；可在设置中让 VioPlay 打开音乐文件
+- 主页菜单更精简，分类文件移至“设置 › 常规”
+- 可一次为所有卡片重新命名
+- 可用 TMDB 的名称为卡片命名，也可让 Claude 上网查找泰语片名
+- AI 给出的名称与原来相同时会显示提示
+- 更纤细、与界面一致的滚动条
+- 可按 TMDB 评分排序，卡片上显示名次
+- 侧边菜单用颜色区分大类和子项，层级更清晰
+
 ## 0.8.0
 ### th
 - เมนูด้านข้าง (กด ☰ เปิดปิด) แยกเป็น หนัง ซีรีส์ การ์ตูน และอื่น ๆ แล้วกรองตามแนว ประเทศ ชุดภาค และคีย์เวิร์ดซ้อนกันได้

@@ -35,8 +35,12 @@ pub fn setup(app: &mut App) -> Result<isize, Box<dyn std::error::Error>> {
     controls.set_focus()?;
 
     let (host, overlay, handle) = (main.clone(), controls.clone(), app.handle().clone());
+    let follower = handle.clone();
     main.on_window_event(move |event| match event {
-        WindowEvent::Moved(_) | WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => fit(&host, &overlay, video),
+        WindowEvent::Moved(_) | WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+            fit(&host, &overlay, video);
+            crate::shape::follow(&follower);
+        }
         WindowEvent::Focused(true) => {
             let _ = overlay.set_focus();
         }
@@ -59,6 +63,7 @@ pub fn setup(app: &mut App) -> Result<isize, Box<dyn std::error::Error>> {
 /// The windows go at once; the tidying up happens aside. It must not run on the thread of the windows: the player asks
 /// that thread about the window between its messages, and each would wait for the other until the time ran out.
 fn quit(app: &AppHandle) {
+    crate::shape::closing(app);
     for window in app.webview_windows().values() {
         let _ = window.hide();
     }

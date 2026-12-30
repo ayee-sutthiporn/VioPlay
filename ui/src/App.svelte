@@ -8,6 +8,8 @@
   import TitleBar from "./lib/TitleBar.svelte";
   import ControlBar from "./lib/ControlBar.svelte";
   import Playlist from "./lib/Playlist.svelte";
+  import MusicPlayer from "./lib/MusicPlayer.svelte";
+  import { audios, isMedia, videos } from "./lib/media";
   import SettingsPanel from "./lib/SettingsPanel.svelte";
   import Library from "./lib/Library.svelte";
   import Icon from "./lib/Icon.svelte";
@@ -22,7 +24,7 @@
     language: "auto", seek_step_seconds: 5, audio_languages: ["tha", "eng"], subtitle_languages: ["tha"], auto_resume: true, auto_next: true,
     max_volume: 100, hardware_decoding: "auto", subtitle_font: "Leelawadee UI", subtitle_size: 100, subtitle_color: "#FFFFFF",
     subtitle_outline_color: "#000000", subtitle_outline: 2, subtitle_margin: 40, audio_device: null, passthrough: false,
-    ai_enabled: false, ai_endpoint: "http://localhost:11434", ai_model: null,
+    ai_enabled: false, ai_endpoint: "http://localhost:11434", ai_model: null, ai_web_names: false,
     tmdb_enabled: false, tmdb_key: "", translator: "ollama", subtitle_ollama_model: null, subtitle_claude_model: "sonnet", whisper_model: null,
   });
   let showSettings = $state(false);
@@ -46,7 +48,10 @@
   let sideways = 0;
 
   const visible = $derived(awake || showSettings || menu !== null || view.state !== "playing");
-  const message = $derived(startupError ?? view.error ?? (view.state === "failed" ? "เปิดวิดีโอนี้ไม่ได้" : null));
+  const message = $derived(startupError ?? view.error ?? (view.state === "failed" ? (view.music ? "เปิดเพลงนี้ไม่ได้" : "เปิดวิดีโอนี้ไม่ได้") : null));
+  // songs get the tall window of a music player; the video window comes back when they are left
+  const music = $derived(screen === "player" && view.music);
+  $effect(() => { send("set_music_window", { on: music }); });
 
   function wake() {
     awake = true;
@@ -97,7 +102,11 @@
   }
 
   async function pickFile() {
-    const path = await open({ filters: [{ name: t("วิดีโอ"), extensions: ["mp4", "mkv", "avi", "mov"] }] });
+    const path = await open({ filters: [
+      { name: t("วิดีโอและเพลง"), extensions: [...videos, ...audios] },
+      { name: t("วิดีโอ"), extensions: videos },
+      { name: t("เพลง"), extensions: audios },
+    ] });
     if (typeof path === "string") play(path);
   }
 
@@ -123,6 +132,9 @@
   function cycle(command: string, ids: number[], chosen: number | null) {
     if (ids.length) send(command, { id: ids[(ids.indexOf(chosen ?? ids[0]) + 1) % ids.length] });
   }
+
+  /** Keys that mean nothing while a song plays. */
+  const forPictures = ["toggle_fullscreen", "playlist", "picture", "cycle_aspect", "rate_by", "cycle_audio", "cycle_subtitle", "delay_subtitle", "delay_audio"];
 
   function keydown(e: KeyboardEvent) {
     if (e.ctrlKey && e.shiftKey && e.code === "KeyH") {
@@ -159,13 +171,14 @@
       return;
     }
     // Enter on a button of a menu or a panel presses that button
-    if (e.code.endsWith("Enter") && (e.target as HTMLElement).closest?.(".menu, .panel, aside")) return;
+    if (e.code.endsWith("Enter") && (e.target as HTMLElement).closest?.(".menu, .panel, aside, .music")) return;
     const found = action(e.code, e.ctrlKey, settings.seek_step_seconds);
     if (!found) return;
     e.preventDefault();
     wake();
     const [command, args] = found;
     if (command === "toggle_fullscreen" && e.repeat) return;
+    if (view.music && forPictures.includes(command)) return;
     if (command === "volume_by") volumeBy(args.step as number);
     else if (command === "playlist") togglePlaylist();
     else if (command === "picture") showPicture = !showPicture;
@@ -195,7 +208,7 @@
   function wheel(e: WheelEvent) {
     if (screen !== "player") return; // the page scrolls itself
     wake();
-    if ((e.target as HTMLElement).closest("aside, .panel, .menu")) return; // those scroll themselves
+    if ((e.target as HTMLElement).closest("aside, .panel, .menu, .songs")) return; // those scroll themselves
     if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
       sideways += e.deltaX;
       for (; sideways >= 100; sideways -= 100) send("seek_by", { ms: settings.seek_step_seconds * 1000 });
@@ -220,7 +233,7 @@
       listen<Snapshot>("snapshot", (e) => (view = e.payload)),
       listen<string>("open-file", (e) => play(e.payload)),
       listen<{ paths: string[] }>("tauri://drag-drop", (e) => {
-        const video = e.payload.paths.find((p) => /\.(mp4|mkv|avi|mov)$/i.test(p));
+        const video = e.payload.paths.find(isMedia);
         const subtitle = e.payload.paths.find((p) => /\.(srt|ass)$/i.test(p));
         if (video) play(video);
         else if (subtitle && screen === "player") send("add_subtitle", { path: subtitle });
@@ -242,7 +255,10 @@
                oncontextmenu={(e) => e.preventDefault()}
                onresize={() => { if (view.aspect === "fill") send("set_aspect", { aspect: "fill" }); }} />
 
-{#if screen === "player"}
+{#if music}
+  <MusicPlayer {view} step={settings.seek_step_seconds} onHome={toLibrary} onOpen={pickFile} onSettings={() => (showSettings = !showSettings)} />
+  {#if message}<div class="notice">{t(message)}</div>{/if}
+{:else if screen === "player"}
   <div class={["picture", { idle: !visible }]} role="presentation" onpointerdown={down} onpointermove={move}
        ondblclick={() => send("toggle_fullscreen")} oncontextmenu={(e) => (menu = { x: e.clientX, y: e.clientY })}></div>
 
@@ -267,13 +283,13 @@
   {/if}
 {/if}
 
-{#if menu && screen === "player"}
+{#if menu && screen === "player" && !music}
   <PlayerMenu {view} x={menu.x} y={menu.y} onClose={() => (menu = null)} onPicture={() => (showPicture = true)}
               onPlaylist={togglePlaylist} onOpen={pickFile} onSettings={() => (showSettings = true)} onHome={toLibrary} />
 {/if}
 
 {#if !view.fullscreen}
-  <TitleBar title={screen === "player" ? view.title : ""} maximized={view.maximized} onHome={goHome} />
+  <TitleBar title={screen === "player" && !music ? view.title : ""} maximized={view.maximized} onHome={goHome} />
 {/if}
 
 <Library bind:this={library} hidden={screen !== "library"} onPlay={play} onSettings={() => (showSettings = true)}
@@ -300,6 +316,11 @@
                  -webkit-font-smoothing: antialiased; }
   /* form controls do not take the page font by themselves */
   :global(button), :global(input), :global(select) { font-family: inherit; font-size: inherit; }
+  /* one slim scrollbar everywhere. The standard scrollbar-width and -color must stay unset: they switch these rules off */
+  :global(::-webkit-scrollbar) { width: 10px; height: 10px; }
+  :global(::-webkit-scrollbar-track), :global(::-webkit-scrollbar-corner) { background: transparent; }
+  :global(::-webkit-scrollbar-thumb) { border: 2px solid transparent; border-radius: 5px; background: #3a365a; background-clip: padding-box; }
+  :global(::-webkit-scrollbar-thumb:hover) { background-color: #7c5cff; }
   /* almost invisible rather than transparent: a fully transparent pixel lets the click fall through the window */
   .picture { position: fixed; inset: var(--top, 32px) 0 0; background: rgba(0, 0, 0, 0.004); }
   .picture.idle { cursor: none; }

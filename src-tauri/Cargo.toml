@@ -16,5 +16,5 @@ ureq = { version = "2", default-features = false, features = ["tls"] }
 serde = { version = "1", features = ["derive"] }
 vioplay-core = { path = "../core" }
 vioplay-vlc = { path = "../vlc" }
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_Storage_FileSystem", "Win32_UI_Input_KeyboardAndMouse"] }
 tauri-plugin-updater = "2"

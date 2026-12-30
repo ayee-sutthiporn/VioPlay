@@ -4,9 +4,11 @@ mod ai;
 mod association;
 mod delete;
 mod library;
+mod music;
 mod pictures;
 mod secret;
 mod session;
+mod shape;
 mod subtitles;
 mod tmdb;
 mod update;
@@ -35,6 +37,7 @@ fn main() {
             app.manage(pictures::Pictures::default());
             app.manage(secret::Room::default());
             app.manage(subtitles::Jobs::default());
+            app.manage(shape::Shape::load());
             // what a job left behind when the app was killed
             let _ = std::fs::remove_dir_all(subtitles::temp());
             association::refresh_icons();
@@ -45,14 +48,16 @@ fn main() {
             session::toggle_mute, session::set_rate, session::select_audio, session::select_subtitle, session::step,
             session::set_playlist, session::get_settings, session::set_settings,
             session::toggle_fullscreen, session::drag_window, session::startup_file, session::startup_error,
-            session::durations, session::close_player, library::get_library, library::film_folders, library::add_folder, library::remove_folder,
+            session::durations, session::close_player, session::jump, session::set_shuffle, session::set_repeat,
+            music::track_info, music::track_waves, shape::set_music_window, shape::songs_apart, shape::songs_drag, shape::songs_pop,
+            shape::songs_dock, shape::fit_player, library::get_library, library::film_folders, library::add_folder, library::remove_folder,
             library::hide_films, library::removed_films, library::restore_films, delete::delete_preview, delete::delete_films,
             tmdb::tmdb_ready, tmdb::tmdb_built_in, tmdb::film_info, tmdb::film_search, tmdb::film_choose, tmdb::film_image, tmdb::film_details, tmdb::film_groups,
             library::edit_categories, library::lengths, pictures::picture, pictures::preview, session::set_hdr_to_sdr,
             session::delay_subtitle, session::delay_audio, session::set_aspect, session::set_picture_mode, session::set_adjust,
             session::set_audio_mode, session::add_subtitle, session::audio_devices, library::set_card, library::card_entry,
             secret::secret_state, secret::secret_unlock, secret::secret_lock, secret::secret_cards, secret::put_away,
-            secret::take_out, secret::encrypt, secret::stow_films, ai::ai_sort, ai::ai_name, ai::ai_models, association::association_state, association::set_association, subtitles::subtitle_sources, subtitles::subtitle_start, subtitles::subtitle_cancel,
+            secret::take_out, secret::encrypt, secret::stow_films, ai::ai_sort, ai::ai_name, ai::film_name, ai::ai_models, association::association_state, association::set_association, subtitles::subtitle_sources, subtitles::subtitle_start, subtitles::subtitle_cancel,
             subtitles::subtitle_exists, subtitles::subtitle_delete,
             update::app_version, update::check_update, update::install_update
         ])

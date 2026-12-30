@@ -19,7 +19,7 @@ struct Document {
     categories: Vec<Rule>,
 }
 
-const HEADER: &str = "// VioPlay categories — after editing, press \"Reload categories\" on the main page (no file or folder is touched)
+const HEADER: &str = "// VioPlay categories — after editing, press \"Rescan\" on the main page (no file or folder is touched)
 // name   the category (the order here is the order on the main page)
 // match  text that, found in the path below the main folder or in the title, puts a video here; the first rule wins
 // hidden true = left out of \"All\" (press the category to see it)

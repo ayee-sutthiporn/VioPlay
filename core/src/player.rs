@@ -1,4 +1,4 @@
-use crate::{ai_subtitles, history::History, language::{self, Track}, picture, playlist, settings::{Prefs, Settings}};
+use crate::{ai_subtitles, history::History, language::{self, Track}, picture, playlist, settings::{self, Prefs, Settings}};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -63,6 +63,11 @@ pub struct Snapshot {
     pub subtitle_delay_ms: i64,
     pub audio_delay_ms: i64,
     pub chapters: Vec<i64>,
+    /// The open file is a song: the music player is shown.
+    pub music: bool,
+    pub path: String,
+    pub shuffle: bool,
+    pub repeat: String,
 }
 
 pub struct Player<E: Engine> {
@@ -87,6 +92,10 @@ pub struct Player<E: Engine> {
     ai_last: bool,
     /// The film was reopened while paused: hold it again once it runs.
     pause_again: bool,
+    /// The positions in `files`, in the order they are played.
+    order: Vec<usize>,
+    /// Where the shuffling starts from; the app gives a different one each run.
+    pub seed: u64,
 }
 
 impl<E: Engine> Player<E> {
@@ -95,15 +104,20 @@ impl<E: Engine> Player<E> {
         Player {
             engine, settings, prefs, history, files: Vec::new(), current: None, chosen_from: (0, 0),
             audio_id: None, subtitle_id: -1, ended: false, saved_at: 0, delays: (0, 0), added: false,
-            subtitle_store: None, ai_last: false, pause_again: false,
+            subtitle_store: None, ai_last: false, pause_again: false, order: Vec::new(), seed: 0,
         }
     }
 
     pub fn open(&mut self, path: &Path, now_ms: u64) {
         self.remember();
-        self.files = playlist::videos_beside(path);
-        let start = self.history.start_ms(path, 0, self.settings.auto_resume);
+        let files = playlist::videos_beside(path);
+        // a song starts from the top: going on where it broke off is for films
+        let start = if playlist::is_audio(path) { 0 } else { self.history.start_ms(path, 0, self.settings.auto_resume) };
         self.current = Some(path.to_path_buf());
+        if files != self.files {
+            self.files = files;
+            self.arrange(now_ms);
+        }
         self.delays = (0, 0);
         self.saved_at = now_ms;
         self.load(path, start);
@@ -128,7 +142,50 @@ impl<E: Engine> Player<E> {
         self.ai_last = subtitles.last().is_some_and(|f| ai_subtitles::is_ai(path, f));
         self.engine.open(path, start, &subtitles);
         self.engine.set_volume(self.prefs.volume, self.prefs.muted);
-        self.engine.set_rate(self.prefs.rate);
+        // the speed chosen for films does not apply to songs
+        self.engine.set_rate(if self.music() { 1.0 } else { self.prefs.rate });
+    }
+
+    fn music(&self) -> bool {
+        self.current.as_deref().is_some_and(playlist::is_audio)
+    }
+
+    /// Lays out the playing order; shuffled, the current song comes first so that all the others are still to come.
+    fn arrange(&mut self, now_ms: u64) {
+        self.order = (0..self.files.len()).collect();
+        if !self.prefs.shuffle || !self.music() {
+            return;
+        }
+        let mut state = (self.seed ^ now_ms).wrapping_add(0x9E37_79B9_7F4A_7C15) | 1;
+        for i in (1..self.order.len()).rev() {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            self.order.swap(i, (state % (i as u64 + 1)) as usize);
+        }
+        let current = self.files.iter().position(|f| Some(f) == self.current.as_ref());
+        if let Some(at) = self.order.iter().position(|&i| Some(i) == current) {
+            self.order.swap(0, at);
+        }
+    }
+
+    pub fn set_shuffle(&mut self, on: bool) {
+        self.prefs.shuffle = on;
+        self.arrange(self.saved_at);
+    }
+
+    pub fn set_repeat(&mut self, mode: &str) {
+        if settings::REPEATS.contains(&mode) {
+            self.prefs.repeat = mode.into();
+        }
+    }
+
+    /// The song or episode picked from the list.
+    pub fn jump(&mut self, index: usize, now_ms: u64) {
+        if let Some(path) = self.files.get(index).cloned() {
+            self.open(&path, now_ms);
+            self.arrange(now_ms);
+        }
     }
 
     /// Some settings only take effect on a new engine: the film carries on where it was.
@@ -282,13 +339,17 @@ impl<E: Engine> Player<E> {
 
     fn neighbour(&self, offset: i32) -> Option<PathBuf> {
         let current = self.current.as_ref()?;
-        let index = self.files.iter().position(|f| f == current)? as i64 + offset as i64;
-        usize::try_from(index).ok().and_then(|i| self.files.get(i)).cloned()
+        let index = self.files.iter().position(|f| f == current)?;
+        let mut at = self.order.iter().position(|&i| i == index)? as i64 + offset as i64;
+        if self.music() && self.prefs.repeat != "off" {
+            at = at.rem_euclid(self.order.len() as i64);
+        }
+        usize::try_from(at).ok().and_then(|i| self.order.get(i)).and_then(|&i| self.files.get(i)).cloned()
     }
 
     pub fn remember(&mut self) {
         let status = self.engine.status();
-        if let Some(path) = &self.current {
+        if let Some(path) = self.current.as_ref().filter(|p| !playlist::is_audio(p)) {
             if status.time_ms > 0 {
                 self.history.record(path, status.time_ms, status.length_ms);
             }
@@ -358,12 +419,20 @@ impl<E: Engine> Player<E> {
 
         if status.state == State::Ended && !self.ended {
             self.ended = true;
-            if let Some(path) = &self.current {
-                self.history.record(path, status.length_ms, status.length_ms);
-            }
             save = true;
-            if self.settings.auto_next {
-                self.step(1, now_ms); // nothing happens after the last one
+            if !self.music() {
+                if let Some(path) = &self.current {
+                    self.history.record(path, status.length_ms, status.length_ms);
+                }
+                if self.settings.auto_next {
+                    self.step(1, now_ms); // nothing happens after the last one
+                }
+            } else if self.prefs.repeat == "one" {
+                if let Some(path) = self.current.clone() {
+                    self.open(&path, now_ms);
+                }
+            } else {
+                self.step(1, now_ms);
             }
         }
 
@@ -394,6 +463,10 @@ impl<E: Engine> Player<E> {
             subtitle_delay_ms: self.delays.0,
             audio_delay_ms: self.delays.1,
             chapters: self.engine.chapters(),
+            music: self.music(),
+            path: self.current.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
+            shuffle: self.prefs.shuffle,
+            repeat: self.prefs.repeat.clone(),
         }
     }
 }
@@ -415,7 +488,7 @@ mod tests {
         fn stop(&mut self) { self.calls.push("stop".into()); }
         fn seek(&mut self, ms: i64) { self.calls.push(format!("seek {ms}")); self.time = ms; }
         fn set_volume(&mut self, v: u8, m: bool) { self.calls.push(format!("volume {v} {m}")); }
-        fn set_rate(&mut self, _: f32) {}
+        fn set_rate(&mut self, r: f32) { self.calls.push(format!("rate {r}")); }
         fn audio_tracks(&mut self) -> Vec<Track> { self.audio.clone() }
         fn subtitle_tracks(&mut self) -> Vec<Track> { self.subs.clone() }
         fn set_audio(&mut self, id: i32) { self.calls.push(format!("audio {id}")); }
@@ -432,6 +505,91 @@ mod tests {
     }
 
     fn track(id: i32, language: &str) -> Track { Track { id, label: language.into(), language: Some(language.into()) } }
+
+    fn album(count: usize) -> (tempfile::TempDir, Vec<PathBuf>) {
+        let dir = tempfile::tempdir().unwrap();
+        let songs: Vec<PathBuf> = (1..=count).map(|i| dir.path().join(format!("{i:02}.mp3"))).collect();
+        for song in &songs {
+            fs::write(song, b"x").unwrap();
+        }
+        (dir, songs)
+    }
+
+    fn end(p: &mut Player<Fake>) -> String {
+        p.engine.state = Some(State::Ended);
+        p.tick(1_000);
+        let now = p.current().unwrap().file_name().unwrap().to_string_lossy().into_owned();
+        if p.engine.state == Some(State::Ended) { format!("stopped on {now}") } else { now }
+    }
+
+    #[test]
+    fn a_song_starts_from_the_top_at_normal_speed_and_is_not_kept_in_the_history() {
+        let (_dir, songs) = album(2);
+        let mut p = player();
+        p.prefs.rate = 1.5;
+        p.history.record(&songs[0], 40_000, 100_000);
+        p.open(&songs[0], 0);
+        assert!(p.engine.calls.contains(&"open 01.mp3 0".to_string()));
+        assert!(p.engine.calls.contains(&"rate 1".to_string()));
+        p.engine.time = 70_000;
+        p.remember();
+        assert_eq!(p.history.start_ms(&songs[0], 0, true), 40_000);
+        let shown = p.tick(0);
+        assert!(shown.music);
+        assert_eq!(shown.path, songs[0].to_string_lossy());
+    }
+
+    #[test]
+    fn songs_follow_one_another_and_repeat_as_chosen() {
+        let (_dir, songs) = album(3);
+        let mut p = player();
+        p.settings.auto_next = false; // that switch is about episodes
+        p.open(&songs[0], 0);
+        assert_eq!(end(&mut p), "02.mp3");
+        assert_eq!(end(&mut p), "03.mp3");
+        assert_eq!(end(&mut p), "stopped on 03.mp3");
+
+        p.set_repeat("all");
+        p.open(&songs[2], 0);
+        assert_eq!(end(&mut p), "01.mp3");
+        p.step(-1, 0);
+        assert_eq!(p.current(), Some(songs[2].as_path()));
+
+        p.set_repeat("one");
+        assert_eq!(end(&mut p), "03.mp3");
+        p.step(1, 0);
+        assert_eq!(p.current(), Some(songs[0].as_path())); // asking for the next one still moves on
+
+        p.set_repeat("sometimes");
+        assert_eq!(p.prefs.repeat, "one");
+    }
+
+    #[test]
+    fn shuffle_plays_every_song_once_and_a_chosen_song_is_still_the_chosen_one() {
+        let (_dir, songs) = album(12);
+        let mut p = player();
+        p.seed = 7;
+        p.open(&songs[0], 0);
+        p.set_shuffle(true);
+        let mut heard = vec!["01.mp3".to_string()];
+        loop {
+            let now = end(&mut p);
+            if now.starts_with("stopped") {
+                break;
+            }
+            heard.push(now);
+        }
+        let in_order: Vec<String> = (1..=12).map(|i| format!("{i:02}.mp3")).collect();
+        assert_eq!(heard.len(), 12, "{heard:?}");
+        assert_ne!(heard, in_order);
+        heard.sort();
+        assert_eq!(heard, in_order);
+
+        p.jump(4, 0);
+        assert_eq!(p.current(), Some(songs[4].as_path()));
+        p.set_shuffle(false);
+        assert_eq!(end(&mut p), "06.mp3");
+    }
 
     fn folder() -> (tempfile::TempDir, PathBuf, PathBuf) {
         let dir = tempfile::tempdir().unwrap();

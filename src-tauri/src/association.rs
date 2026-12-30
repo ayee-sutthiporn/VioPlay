@@ -1,20 +1,22 @@
-//! The "open videos with VioPlay" switch in the settings.
+//! The "open videos with VioPlay" and "open songs with VioPlay" switches in the settings.
 
 use crate::session::data_folder;
 use std::path::Path;
 use vioplay_core::association;
 use windows_sys::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
 
-const ICONS: [(&str, &[u8]); 4] = [
-    ("mp4.ico", include_bytes!("../icons/filetypes/mp4.ico")),
-    ("mkv.ico", include_bytes!("../icons/filetypes/mkv.ico")),
-    ("avi.ico", include_bytes!("../icons/filetypes/avi.ico")),
-    ("mov.ico", include_bytes!("../icons/filetypes/mov.ico")),
-];
+macro_rules! icons {
+    ($($kind:literal),*) => { [$((concat!($kind, ".ico"), include_bytes!(concat!("../icons/filetypes/", $kind, ".ico")) as &[u8])),*] };
+}
+const ICONS: [(&str, &[u8]); 12] = icons!("mp4", "mkv", "avi", "mov", "mp3", "flac", "m4a", "aac", "wav", "ogg", "opus", "wma");
+
+fn kinds(music: bool) -> &'static [&'static str] {
+    if music { &association::AUDIO } else { &association::EXTENSIONS }
+}
 
 #[tauri::command]
-pub fn association_state() -> bool {
-    std::env::current_exe().is_ok_and(|exe| association::registered(association::SOFTWARE, &exe))
+pub fn association_state(music: bool) -> bool {
+    std::env::current_exe().is_ok_and(|exe| association::registered(association::SOFTWARE, &exe, kinds(music)))
 }
 
 /// Writes the icons that are missing or from an older version; true when any was.
@@ -38,7 +40,7 @@ fn redraw() {
 
 /// At start: an app already offered to Windows brings what Explorer shows of its files up to date.
 pub fn refresh_icons() {
-    if association_state() {
+    if association_state(false) || association_state(true) {
         let icons = write_icons(&data_folder().join("icons")).unwrap_or(false);
         let _ = association::thumbnails(association::SOFTWARE);
         if icons {
@@ -48,14 +50,14 @@ pub fn refresh_icons() {
 }
 
 #[tauri::command]
-pub fn set_association(on: bool) -> Result<(), String> {
+pub fn set_association(on: bool, music: bool) -> Result<(), String> {
     let done = (|| -> std::io::Result<()> {
         if !on {
-            return association::unregister(association::SOFTWARE);
+            return association::unregister(association::SOFTWARE, kinds(music));
         }
         let icons = data_folder().join("icons");
         write_icons(&icons)?;
-        association::register(association::SOFTWARE, &std::env::current_exe()?, &icons)
+        association::register(association::SOFTWARE, &std::env::current_exe()?, &icons, kinds(music))
     })();
     redraw();
     done.map_err(|e| e.kind().to_string())

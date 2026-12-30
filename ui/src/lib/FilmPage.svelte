@@ -124,7 +124,7 @@
   button { display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 17px; padding: 7px 16px; color: #fff; background: #3a365a; cursor: pointer; }
   button.play { margin: 6px 0; padding: 9px 26px; background: #7c5cff; font-weight: 600; }
   button.play:hover { background: #8d70ff; }
-  .cast { display: flex; gap: 12px; overflow-x: auto; margin: 0; padding: 0 0 6px; list-style: none; scrollbar-width: thin; scrollbar-color: #3a365a transparent; }
+  .cast { display: flex; gap: 12px; overflow-x: auto; margin: 0; padding: 0 0 6px; list-style: none; }
   .cast li { display: flex; flex-direction: column; width: 100px; flex: none; font-size: 13px; }
   .cast b, .cast .dim { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .face { width: 100px; height: 140px; margin-bottom: 6px; border-radius: 10px; overflow: hidden; background: linear-gradient(135deg, #2b2752, #1a1a2b); }

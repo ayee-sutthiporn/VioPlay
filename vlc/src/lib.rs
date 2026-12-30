@@ -327,6 +327,10 @@ impl Engine for VlcEngine {
                 let option = CString::new(format!(":start-time={:.3}", start_ms as f64 / 1000.0)).unwrap();
                 (self.api.libvlc_media_add_option)(media, option.as_ptr());
             }
+            if vioplay_core::playlist::is_audio(path) {
+                // a cover inside the file is not a film to draw
+                (self.api.libvlc_media_add_option)(media, c":no-video".as_ptr());
+            }
             // the adjust filter cannot work on pictures that stay on the graphics card (they come out green or black)
             let hardware = if self.adjust == [1.0; 4] { self.decoding } else { "none" };
             let decoding = CString::new(format!(":avcodec-hw={hardware}")).unwrap();

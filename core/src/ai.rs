@@ -63,8 +63,19 @@ pub fn answers(reply: &str, field: &str, count: usize) -> Option<Vec<Option<Stri
 
 /// One line of a sensible length that actually differs from the name.
 pub fn clean_title(answer: &str, name: &str) -> Option<String> {
-    let title = answer.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut title = answer.split_whitespace().collect::<Vec<_>>().join(" ");
+    if let Some((start, quality)) = title.rsplit_once(" - ") {
+        let asked_for = format!("- {quality}").to_lowercase();
+        if ["4k", "1080p", "2160p", "720p"].contains(&quality.to_lowercase().as_str()) && !name.to_lowercase().contains(&asked_for) {
+            title = start.to_string();
+        }
+    }
     (!title.is_empty() && title.chars().count() <= 150 && title != name).then_some(title)
+}
+
+/// What to call the card from now on; None when its name stays as it is.
+pub fn renamed(answer: &str, file_name: &str, current: Option<&str>, replace: bool) -> Option<String> {
+    clean_title(answer, file_name).filter(|title| (replace || current.is_none()) && current != Some(title.as_str()))
 }
 
 #[cfg(test)]
@@ -89,6 +100,19 @@ mod tests {
         assert_eq!(answers("{}", "title", 2), None);
         assert_eq!(clean_title("  A\n film ", "a.film"), Some("A film".into()));
         assert_eq!(clean_title("same", "same"), None);
+        // a quality the file name did not set apart is the model's own addition
+        assert_eq!(clean_title("Film (2026) - 1080p", "Film.2026.1080p.x264"), Some("Film (2026)".into()));
+        assert_eq!(clean_title("Film (2026) - 4K", "Film (2026) - 4K"), None);
+        assert_eq!(clean_title("หนัง - 4K", "Film (2026) - 4K"), Some("หนัง - 4K".into()));
+    }
+
+    #[test]
+    fn a_new_name_is_one_the_card_does_not_have_already() {
+        assert_eq!(renamed("New", "a.file", None, false), Some("New".into()));
+        assert_eq!(renamed("New", "a.file", Some("Old"), true), Some("New".into()));
+        assert_eq!(renamed("New", "a.file", Some("Old"), false), None);
+        assert_eq!(renamed(" Old ", "a.file", Some("Old"), true), None);
+        assert_eq!(renamed("a.file", "a.file", Some("Old"), true), None);
     }
 
     #[test]

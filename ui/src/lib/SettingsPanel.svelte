@@ -2,7 +2,8 @@
   import { i18n, notesFor, t } from "./i18n.svelte";
   import { onMount } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
-  import { send, type Settings } from "./api";
+  import { send, type Page, type Settings } from "./api";
+  import { chips } from "./sections";
   import { checkUpdate, installUpdate, update } from "./update.svelte";
   import { sectionNames, shortcuts } from "./keys";
   import FolderSettings from "./FolderSettings.svelte";
@@ -35,11 +36,17 @@
     translator: settings.translator,
     ollama: settings.subtitle_ollama_model ?? "",
     claude: settings.subtitle_claude_model,
+    web: settings.ai_web_names,
     whisper: settings.whisper_model ?? "",
   });
   const tab = $derived(sectionNames[section]);
   let models = $state<string[]>([]);
   let modelNote = $state("");
+  // a first version of the file lists the categories there are now
+  async function editCategories() {
+    const page = (await send("get_library")) as Page;
+    await send("edit_categories", { names: chips(page.cards).map(([, f]) => f).filter(Boolean) });
+  }
   async function loadModels() {
     modelNote = t("กำลังถาม Ollama…");
     try {
@@ -58,11 +65,14 @@
   let version = $state("");
   let builtIn = $state(true);
   let associatedBefore = false;
+  let songs = $state(false); // the same switch, for music files
+  let songsBefore = false;
   onMount(() => {
     send("app_version").then((v) => (version = v as string));
     send("tmdb_built_in").then((has) => (builtIn = has as boolean));
     send("audio_devices").then((found) => (devices = found as typeof devices));
-    send("association_state").then((on) => (associated = associatedBefore = on as boolean));
+    send("association_state", { music: false }).then((on) => (associated = associatedBefore = on as boolean));
+    send("association_state", { music: true }).then((on) => (songs = songsBefore = on as boolean));
   });
   const within = (value: number, low: number, high: number, otherwise: number) =>
     Math.min(high, Math.max(low, Math.round(value ?? otherwise)));
@@ -94,10 +104,15 @@
       translator: draft.translator,
       subtitle_ollama_model: draft.ollama.trim() || null,
       subtitle_claude_model: draft.claude.trim() || "sonnet",
+      ai_web_names: draft.web,
       whisper_model: draft.whisper.trim() || null,
     };
     send("set_settings", { settings: saved });
-    if (associated !== associatedBefore) send("set_association", { on: associated });
+    // one after the other: both change the same list in Windows
+    (async () => {
+      if (associated !== associatedBefore) await send("set_association", { on: associated, music: false });
+      if (songs !== songsBefore) await send("set_association", { on: songs, music: true });
+    })();
     onClose(saved);
   }
   function keydown(e: KeyboardEvent) {
@@ -132,6 +147,7 @@
       </select></label>
       <label class="check"><input type="checkbox" bind:checked={draft.next} />{t("เล่นตอนถัดไปอัตโนมัติ")}</label>
       <label class="check"><input type="checkbox" bind:checked={associated} />{t("ใช้ VioPlay เปิดไฟล์วิดีโอ (mp4, mkv, avi, mov)")}</label>
+      <label class="check"><input type="checkbox" bind:checked={songs} />{t("ใช้ VioPlay เปิดไฟล์เพลง (mp3, flac, m4a, aac, wav, ogg, opus, wma)")}</label>
       <p class="hint">{t("หลังบันทึก เลือก VioPlay ใน ตั้งค่า Windows › แอป › แอปเริ่มต้น")}</p>
       <h3>{t("ข้อมูลหนังจาก TMDB")}</h3>
       <label class="check"><input type="checkbox" bind:checked={draft.tmdb} />{t("แสดงโปสเตอร์ เรื่องย่อ และคะแนน")}</label>
@@ -141,6 +157,8 @@
           <input type="text" autocomplete="off" spellcheck="false" bind:value={draft.tmdbKey} /></label>
       {/if}
       <FolderSettings />
+      <div class="load"><button onclick={editCategories}>{t("แก้ไฟล์หมวด")}</button>
+        <span>{t("ตั้งหมวดซ่อน บันทึกไฟล์แล้วกดสแกนใหม่ที่หน้าหลัก")}</span></div>
     {:else if tab === "วิดีโอ"}
       <label>{t("ถอดรหัสวิดีโอด้วยการ์ดจอ")}<select bind:value={draft.decoding}>
         <option value="auto">{t("อัตโนมัติ")}</option><option value="on">{t("เปิด")}</option><option value="off">{t("ปิด")}</option>
@@ -174,6 +192,8 @@
           {#each models as model}<option value={model}>{model}</option>{/each}
         </select></label>
       {/if}
+      <label class="check"><input type="checkbox" bind:checked={draft.web} />{t("ให้ Claude ค้นเว็บหาชื่อไทย")}</label>
+      <p class="hint">{t("ใช้เมื่อ TMDB ไม่มีชื่อไทย ส่งชื่อเรื่องกับปีออกนอกเครื่อง และใช้โควตา Claude ของคุณ")}</p>
       <h3>{t("ทำซับไทยด้วย AI")}</h3>
       <label>{t("ผู้แปล")}<select bind:value={draft.translator}>
         <option value="ollama">{t("Ollama (ในเครื่องนี้)")}</option>
@@ -223,7 +243,7 @@
   .sections button { text-align: left; padding: 7px 12px; border-radius: 10px; background: transparent; opacity: 0.7; }
   .sections button:hover { opacity: 1; }
   .sections button.on { background: #3a365a; opacity: 1; }
-  .page { min-height: 0; overflow-y: auto; padding-right: 8px; scrollbar-width: thin; scrollbar-color: #3a365a transparent; }
+  .page { min-height: 0; overflow-y: auto; padding-right: 8px; }
   h2 { margin: 0 0 12px; font-size: 17px; }
   dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 0 0 16px; font-size: 13px; }
   dd { margin: 0; }

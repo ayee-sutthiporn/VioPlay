@@ -39,7 +39,7 @@ pub struct View {
 
 /// Details are kept by this; the number goes up when more is read from them.
 fn stamp(language: &str) -> String {
-    format!("2|{language}")
+    format!("3|{language}")
 }
 
 fn folder() -> PathBuf {
@@ -76,7 +76,7 @@ pub fn tmdb_built_in() -> bool {
 }
 
 /// A film put away, or in the hidden folder, or outside the chosen folders, is none of TMDB's business.
-fn allowed(session: &Session, card: &str) -> bool {
+pub(crate) fn allowed(session: &Session, card: &str) -> bool {
     let card = Path::new(card);
     !secret::is_secret(card)
         && !card.components().any(|c| c.as_os_str() == "_vault")
@@ -179,15 +179,16 @@ pub async fn film_info(
     session: State<'_, Session>,
     card: String,
     title: String,
+    file: String,
     series: bool,
     language: String,
 ) -> Result<Option<View>, String> {
     let Some(key) = key(&session).filter(|_| allowed(&session, &card)) else { return Ok(None) };
     blocking(move || {
-        let tries = tmdb::queries(&title, series);
+        let tries = tmdb::queries_for(&title, &file, series);
         let Some(query) = tries.first() else { return Ok(None) };
         // the number goes up when the way of searching changes: what was not found is then asked again
-        let asked = format!("3|{language}|{}|{}|{}", query.tv, query.year.unwrap_or(0), query.text);
+        let asked = format!("5|{language}|{}|{}|{}", query.tv, query.year.unwrap_or(0), query.text);
         let known = change(|c| c.known(&card, &asked));
         let info = match known {
             Some(info) => info,
@@ -196,7 +197,7 @@ pub async fn film_info(
                 for attempt in &tries {
                     let mut found = search(&key, attempt, &language)?;
                     // a title cut short also names the films before it: only the year asked for will do
-                    if attempt.text != query.text {
+                    if attempt.text != query.text && attempt.year.is_some() {
                         found.retain(|i| i.year == attempt.year);
                     }
                     info = tmdb::best(found, query.year).map(|i| summarised(&key, attempt, &language, i));
@@ -273,6 +274,22 @@ pub async fn film_details(session: State<'_, Session>, card: String, language: S
         Ok(Some(Page { runtime: details.runtime, genres, directors: details.directors, cast: details.cast }))
     })
     .await?
+}
+
+/// What TMDB calls a card it knows: the title in the viewer's language, the original one, and the year.
+pub(crate) struct Official {
+    pub title: String,
+    pub original: String,
+    pub year: Option<u32>,
+}
+
+pub(crate) fn official(session: &Session, card: &str, language: &str) -> Option<Official> {
+    let key = key(session).filter(|_| allowed(session, card))?;
+    let cache: Cache = store::load(&cache_file());
+    let info = cache.info(card)?;
+    // without the details the title alone will do
+    let original = detailed(&key, card, info, language).map(|d| d.original).unwrap_or_default();
+    Some(Official { title: info.title.clone(), original, year: info.year })
 }
 
 #[tauri::command]

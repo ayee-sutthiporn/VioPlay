@@ -8,6 +8,7 @@
   import { chips, sections } from "./sections";
   import { bigTabs, searched, subGroups, tmdbSections, type Groups, type Kind, type Known, type Picks } from "./genres";
   import Sidebar from "./Sidebar.svelte";
+  import { ranked } from "./rank";
   import Cards from "./Cards.svelte";
   import Icon from "./Icon.svelte";
   import CardMenu, { type Target } from "./CardMenu.svelte";
@@ -19,6 +20,7 @@
   let page = $state<Page>(emptyPage);
   let filter = $state<string | null>(null);
   let picks = $state<Picks>({}); // what is pressed under a big category
+  let byScore = $state(localStorage.getItem("vioplay.order") === "score");
   let query = $state(""); // the title typed in the search box
   let box: HTMLInputElement;
   let menuOpen = $state(localStorage.getItem("vioplay.sidebar") !== "closed");
@@ -31,6 +33,7 @@
   let deleting = $state<{ paths: string[]; title: string } | null>(null);
   let working = $state<string | null>(null); // what the AI is doing
   let problem = $state<string | null>(null);
+  let note = $state<string | null>(null);
   let stop = false;
   let managing = $state(false); // the category menu is open
   let films = $state<Record<string, Film | null>>({});
@@ -53,6 +56,10 @@
   const found = $derived(searching ? searched(page.cards, (c) => films[keyOf(c)]?.title, query) : []);
   const shelves = $derived(searching ? [{ title: null, cards: found }]
     : tmdb ? tmdbSections(page.cards, knownOf, filter, picks) : sections(page.cards, filter));
+  // by score everything shown is one list, so there is one first place
+  const ranking = $derived(tmdb && byScore
+    ? ranked(shelves.flatMap((s) => s.cards), (c) => films[keyOf(c)]?.rating) : null);
+  const shown = $derived(ranking ? [{ title: null, cards: ranking.cards }] : shelves);
   const subs = $derived(tmdb ? subGroups(page.cards, knownOf, filter, picks) : []);
 
   export async function reload() {
@@ -80,7 +87,7 @@
     for (const card of tmdb ? page.cards.filter((c) => !c.hidden) : []) {
       const key = keyOf(card);
       try {
-        const film = (await send("film_info", { card: key, title: card.named ? card.title : card.file_title, series: card.series, language })) as Film | null;
+        const film = (await send("film_info", { card: key, title: card.named ? card.title : card.file_title, file: card.file_title, series: card.series, language })) as Film | null;
         if (round !== looking) return;
         films[key] = film;
       } catch (e) {
@@ -129,6 +136,7 @@
   /** The first page: every category, from the top. */
   export function home() {
     managing = false;
+    note = null;
     menu = null;
     subtitling = null;
     deleting = null;
@@ -152,6 +160,11 @@
     else picks[kind] = name;
     scroller.scrollTop = 0;
   }
+  function order(value: string) {
+    byScore = value === "score";
+    localStorage.setItem("vioplay.order", value);
+    scroller.scrollTop = 0;
+  }
   function toggleMenu() {
     menuOpen = !menuOpen;
     localStorage.setItem("vioplay.sidebar", menuOpen ? "open" : "closed");
@@ -160,7 +173,6 @@
     managing = false;
     action();
   }
-  const editCategories = () => send("edit_categories", { names: chips(page.cards).map(([, f]) => f).filter(Boolean) });
 
   // a few at a time, so the first cards get their time without waiting for the whole folder
   async function readLengths(paths: string[]) {
@@ -173,6 +185,7 @@
   }
 
   async function choose(next: string | null) {
+    note = null;
     scrolled[filter ?? "*"] = scroller.scrollTop;
     filter = next;
     picks = {};
@@ -253,15 +266,18 @@
   /** Asks about a few cards at a time and shows each batch as it comes, so stopping loses nothing. */
   async function inBatches(label: string, items: Item[], size: number, command: string, args: Record<string, unknown>) {
     if (working !== null) return;
-    problem = null;
+    problem = note = null;
     stop = false;
     if (!items.length) { problem = "ไม่มีการ์ดที่ต้องทำ"; return; }
     for (let done = 0; done < items.length && !stop; done += size) {
       working = `${t(label)} ${done}/${items.length}…`;
       try {
-        await send(command, { items: items.slice(done, done + size), ...args });
+        const changed = await send(command, { items: items.slice(done, done + size), ...args });
+        // asked about one card and it looks the same: say why
+        if (args.replace && items.length === 1 && changed === 0) note = t("AI ได้ชื่อเดิม ไม่มีอะไรเปลี่ยน");
       } catch (e) {
         problem = String(e);
+        await reload(); // some of the batch may have been named all the same
         break;
       }
       await reload();
@@ -271,10 +287,27 @@
   const sortByAi = () =>
     inBatches("AI กำลังแยกหมวด", page.cards.filter((c) => c.category === null).map((c) => ({ key: c.key, name: c.title })), 20,
       "ai_sort", { categories: page.categories });
+  /** What a card is named by; a hidden one has no `card`, so nothing about it leaves this computer. */
+  const named = (c: Card) => ({ key: c.key, name: c.file_title, card: c.hidden ? null : keyOf(c) });
+  async function nameByTmdb(card: Card) {
+    problem = note = null;
+    try {
+      const changed = await send("film_name", { item: named(card), language: tmdbLanguage(i18n.lang) });
+      if (changed === 0) note = t("ชื่อตรงกับ TMDB อยู่แล้ว");
+    } catch (e) {
+      problem = String(e);
+    }
+    await reload();
+  }
+  let renaming = $state(false); // asking before every name is written over
   // titles are long answers, and a slow model must not run into the request timeout
-  const nameByAi = () =>
-    inBatches("AI กำลังตั้งชื่อ", page.cards.filter((c) => !c.named && !c.hidden).map((c) => ({ key: c.key, name: c.file_title })), 3,
-      "ai_name", { replace: false });
+  async function nameByAi(replace = false) {
+    renaming = false;
+    await asking; // TMDB's names are used first, so its answers come first
+    const items = page.cards.filter((c) => !c.hidden && (replace || !c.named)).map(named);
+    if (!replace && !items.length) { note = t("ทุกการ์ดมีชื่อแล้ว ใช้ “ตั้งชื่อใหม่ทั้งหมด” ถ้าต้องการเปลี่ยน"); return; }
+    await inBatches("AI กำลังตั้งชื่อ", items, 3, "ai_name", { replace, language: tmdbLanguage(i18n.lang) });
+  }
 </script>
 
 <div class={["library", { hidden }]}>
@@ -287,22 +320,28 @@
       <input type="search" placeholder={t("ค้นหาชื่อเรื่อง")} aria-label={t("ค้นหาชื่อเรื่อง")} bind:this={box} bind:value={query}
              oninput={() => (openKey = null)} onkeydown={(e) => e.code === "Escape" && ((query = ""), box.blur())} />
     </label>
+    {#if tmdb}
+      <label class="order">{t("เรียงตาม")}
+        <select value={byScore ? "score" : "usual"} onchange={(e) => order(e.currentTarget.value)}>
+          <option value="usual">{t("ปกติ")}</option>
+          <option value="score">{t("คะแนนสูงสุด")}</option>
+        </select>
+      </label>
+    {/if}
     <span class="space"></span>
     {#if working}
       <span class="working">{working}</span><button class="stop" onclick={() => (stop = true)}>{t("หยุด")}</button>
     {/if}
     <div class="manage">
       <button aria-haspopup="menu" aria-expanded={managing} onclick={() => (managing = !managing)}>
-        {t("จัดการหมวด")}<Icon name="down" size={14} />
+        {t(tmdb ? "จัดการชื่อ" : "จัดการหมวด")}<Icon name="down" size={14} />
       </button>
       {#if managing}
         <div class="shade" role="presentation" onpointerdown={() => (managing = false)}></div>
         <div class="dropdown" role="menu">
           {#if !tmdb}<button role="menuitem" disabled={working !== null} onclick={() => manage(sortByAi)}>{t("AI แยกหมวด")}</button>{/if}
-          <button role="menuitem" disabled={working !== null} onclick={() => manage(nameByAi)}>{t("AI ตั้งชื่อ")}</button>
-          <hr />
-          <button role="menuitem" onclick={() => manage(editCategories)}><Icon name="edit" size={16} />{t("แก้ไฟล์หมวด")}</button>
-          <button role="menuitem" onclick={() => manage(reload)}><Icon name="refresh" size={16} />{t("โหลดหมวดใหม่")}</button>
+          <button role="menuitem" disabled={working !== null} onclick={() => manage(() => nameByAi())}>{t("AI ตั้งชื่อ")}</button>
+          <button role="menuitem" disabled={working !== null} onclick={() => manage(() => (renaming = true))}>{t("ตั้งชื่อใหม่ทั้งหมด…")}</button>
         </div>
       {/if}
     </div>
@@ -313,6 +352,7 @@
       <button class="icon-only" title={t("ตั้งค่า")} aria-label={t("ตั้งค่า")} onclick={onSettings}><Icon name="gear" size={20} /></button>
     </header>
   </nav>
+  {#if note}<p>{note}</p>{/if}
   {#if page.error}<p class="problem">{t(page.error)}</p>{/if}
   {#if problem}<p class="problem">{t(problem)}</p>{/if}
   {#if page.missing.length}<p class="problem">{t("ไม่พบโฟลเดอร์ {list} (ต่อไดรฟ์แล้วหรือยัง)", { list: page.missing.join(", ") })}</p>{/if}
@@ -323,9 +363,9 @@
     <main bind:this={scroller} class={{ hidden: series !== null || detailed }}>
       {#if page.folders.length && page.cards.length === 0}<p class="empty">{t("ยังไม่มีวิดีโอในโฟลเดอร์ที่เลือกไว้")}</p>{/if}
       {#if searching}<h2>{t("ผลการค้นหา")} ({found.length})</h2>{/if}
-      {#each shelves as section (section.title)}
+      {#each shown as section (section.title)}
         {#if section.title}<h2>{section.title}</h2>{/if}
-        <Cards tiles={section.cards.map(tile)} {lengths} slide={section.title !== null} tall={tmdb} />
+        <Cards tiles={section.cards.map((c) => ({ ...tile(c), place: ranking?.place.get(c.key) }))} {lengths} slide={section.title !== null} tall={tmdb} />
       {/each}
     </main>
     {#snippet filmPage(card: Card)}
@@ -358,7 +398,16 @@
               onDelete={() => menu && (deleting = { paths: menu.paths, title: menu.title })}
               onInfo={tmdb && menu.card && !menu.card.hidden ? () => menu?.card && show(menu.card, true) : null}
               onSubtitle={() => menu && (subtitling = { path: menu.paths[0], title: menu.title })}
-              onAiName={() => menu && inBatches("AI กำลังตั้งชื่อ", [{ key: menu.key, name: menu.fileTitle }], 1, "ai_name", { replace: true })} />
+              onTmdbName={menu.card && films[keyOf(menu.card)] ? () => menu?.card && nameByTmdb(menu.card) : null}
+              onAiName={() => menu?.card && inBatches("AI กำลังตั้งชื่อ", [named(menu.card)], 1, "ai_name",
+                { replace: true, language: tmdbLanguage(i18n.lang) })} />
+  {/if}
+  {#if renaming}
+    <div class="shade" role="presentation" onpointerdown={() => (renaming = false)}></div>
+    <div class="confirm" role="alertdialog" aria-label={t("ตั้งชื่อใหม่ทั้งหมด…")}>
+      <p>{t("ชื่อของทุกการ์ดจะถูกเขียนทับ รวมถึงชื่อที่พิมพ์เอง และกู้คืนไม่ได้")}</p>
+      <div><button onclick={() => (renaming = false)}>{t("ยกเลิก")}</button><button class="main" onclick={() => nameByAi(true)}>{t("ตั้งชื่อใหม่")}</button></div>
+    </div>
   {/if}
   {#if subtitling}<SubtitleDialog {...subtitling} onClose={() => (subtitling = null)} />{/if}
   {#if deleting}
@@ -386,14 +435,20 @@
   .search { display: flex; flex: 0 1 320px; align-items: center; gap: 8px; height: 34px; margin-bottom: 6px; padding: 0 10px; border-radius: 8px; background: #26223f; }
   .search input { flex: 1; min-width: 0; border: 0; outline: 0; color: #fff; background: transparent; }
   .space { flex: 1; }
+  .order { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 13px; color: #b9b6cc; }
+  .order select { height: 34px; border: 0; border-radius: 8px; padding: 0 8px; color: #fff; background: #26223f; cursor: pointer; }
   .content { display: flex; flex: 1; min-height: 0; }
   .working { font-size: 13px; opacity: 0.8; }
   .manage { position: relative; margin-bottom: 6px; }
   .shade { position: fixed; inset: 0; z-index: 1; }
+  .confirm { position: fixed; z-index: 2; top: 40%; left: 50%; transform: translate(-50%, -50%); width: 380px; padding: 18px; border-radius: 14px; background: #1c1935; box-shadow: 0 8px 24px #000a; }
+  .confirm p { margin: 0 0 14px; }
+  .confirm div { display: flex; justify-content: flex-end; gap: 8px; }
+  .confirm button { border-radius: 16px; padding: 7px 18px; background: #3a365a; }
+  .confirm button.main { background: #7c5cff; }
   .dropdown { position: absolute; z-index: 2; top: 40px; right: 0; width: 210px; padding: 6px; border-radius: 10px; background: #1c1935; box-shadow: 0 8px 24px #000a; }
   .dropdown button { display: flex; justify-content: flex-start; width: 100%; padding: 7px 10px; border-radius: 6px; text-align: left; }
   .dropdown button:hover:not(:disabled) { background: rgba(124, 92, 255, 0.45); }
-  hr { margin: 6px 4px; border: 0; border-top: 1px solid #ffffff1a; }
   .body { position: relative; flex: 1; margin-top: 4px; }
   main { position: absolute; inset: 0; overflow-y: auto; padding: 0 0 24px 14px; }
   h2 button { height: 34px; border-radius: 8px; padding: 0 14px; background: #26223f; }

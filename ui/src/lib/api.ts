@@ -10,6 +10,7 @@ export interface Snapshot {
   playlist_open: boolean; playlist_width: number; fullscreen: boolean; maximized: boolean; error: string | null;
   max_volume: number; aspect: string; adjust: number[]; picture_mode: string; audio_mode: string;
   hdr_to_sdr: boolean; hdr: boolean; subtitle_delay_ms: number; audio_delay_ms: number; chapters: number[];
+  music: boolean; path: string; shuffle: boolean; repeat: "off" | "all" | "one";
 }
 export interface Settings {
   language: string;
@@ -18,7 +19,7 @@ export interface Settings {
   auto_resume: boolean; auto_next: boolean; max_volume: number; hardware_decoding: string;
   subtitle_font: string; subtitle_size: number; subtitle_color: string; subtitle_outline_color: string;
   subtitle_outline: number; subtitle_margin: number; audio_device: string | null; passthrough: boolean;
-  ai_enabled: boolean; ai_endpoint: string; ai_model: string | null;
+  ai_enabled: boolean; ai_endpoint: string; ai_model: string | null; ai_web_names: boolean;
   translator: string; subtitle_ollama_model: string | null; subtitle_claude_model: string; whisper_model: string | null;
 }
 
@@ -30,6 +31,7 @@ export const empty: Snapshot = {
   playlist_open: false, playlist_width: 340, fullscreen: false, maximized: false, error: null,
   max_volume: 100, aspect: "auto", adjust: [1, 1, 1, 1], picture_mode: "standard", audio_mode: "normal",
   hdr_to_sdr: false, hdr: false, subtitle_delay_ms: 0, audio_delay_ms: 0, chapters: [],
+  music: false, path: "", shuffle: false, repeat: "off",
 };
 
 export const rates = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2];
@@ -44,6 +46,7 @@ export function clock(ms: number): string {
   return h ? `${h}:${two(m)}:${two(s)}` : `${m}:${two(s)}`;
 }
 
+export interface TrackInfo { title: string | null; artist: string | null; album: string | null; cover: string | null }
 export interface Video { path: string; title: string }
 export interface Card {
   key: string; title: string; category: string | null; hidden: boolean; series: boolean; videos: Video[]; progress: number[];

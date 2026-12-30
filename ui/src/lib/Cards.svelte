@@ -4,7 +4,7 @@
   import Icon from "./Icon.svelte";
   import Thumb from "./Thumb.svelte";
 
-  export interface Tile { key: string; video: string; title: string; note: string; progress: number; picture?: string | null; about?: string; play?: () => void; pick: () => void; menu: (e: MouseEvent) => void }
+  export interface Tile { key: string; video: string; title: string; note: string; progress: number; picture?: string | null; about?: string; place?: number; play?: () => void; pick: () => void; menu: (e: MouseEvent) => void }
   // `tall` makes the cards the shape of a poster
   let { tiles, lengths, slide, tall = false }:
     { tiles: Tile[]; lengths: Record<string, number | null>; slide: boolean; tall?: boolean } = $props();
@@ -21,6 +21,7 @@
         <span class="picture">
           <span class="play"><Icon name="play" size={34} /></span>
           {#if tile.picture}<img class="thumb" src={tile.picture} alt="" />{:else}<Thumb path={tile.video} />{/if}
+          {#if tile.place}<span class={["place", { top: tile.place <= 3 }]}>{tile.place}</span>{/if}
           <span class="note">{tile.note || (lengths[tile.key] ? clock(lengths[tile.key]!) : "")}</span>
           {#if tile.progress > 0}<span class="progress" style:width="{tile.progress * 100}%"></span>{/if}
         </span>
@@ -57,6 +58,8 @@
   .card:hover .picture { outline: 2px solid #7c5cff; outline-offset: -2px; }
   .play { position: absolute; inset: 0; display: grid; place-items: center; opacity: 0.55; }
   .card:hover .picture :global(.thumb) { opacity: 0.85; }
+  .place { position: absolute; left: 8px; top: 8px; z-index: 1; min-width: 28px; box-sizing: border-box; padding: 2px 8px; border-radius: 10px; background: #000d; font-size: 15px; font-weight: 700; text-align: center; }
+  .place.top { color: #201a02; background: #fbbf24; }
   .note { position: absolute; right: 10px; bottom: 10px; padding: 2px 8px; border-radius: 10px; background: #000c; font-size: 12px; font-weight: 500; }
   .note:empty { display: none; }
   .progress { position: absolute; left: 0; bottom: 0; height: 4px; background: #7c5cff; }

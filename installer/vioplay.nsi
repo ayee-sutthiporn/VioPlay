@@ -147,6 +147,14 @@ Section "Uninstall"
   !insertmacro Forget mkv
   !insertmacro Forget avi
   !insertmacro Forget mov
+  !insertmacro Forget mp3
+  !insertmacro Forget flac
+  !insertmacro Forget m4a
+  !insertmacro Forget aac
+  !insertmacro Forget wav
+  !insertmacro Forget ogg
+  !insertmacro Forget opus
+  !insertmacro Forget wma
   ${If} $1 == "registered"
     DeleteRegKey HKCU "Software\${APP}"
     DeleteRegValue HKCU "Software\RegisteredApplications" "${APP}"

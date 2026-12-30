@@ -13,6 +13,12 @@ pub fn is_video(path: &Path) -> bool {
     extension_in(path, &["mp4", "mkv", "avi", "mov"])
 }
 
+pub const AUDIO: [&str; 8] = ["mp3", "flac", "m4a", "aac", "wav", "ogg", "opus", "wma"];
+
+pub fn is_audio(path: &Path) -> bool {
+    extension_in(path, &AUDIO)
+}
+
 /// What the viewer reads for a file.
 pub fn title(path: &Path) -> String {
     secret::plain(path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
@@ -72,7 +78,8 @@ pub fn episode_order(a: &Path, b: &Path) -> Ordering {
 
 pub fn videos_beside(video: &Path) -> Vec<PathBuf> {
     // films put away list each other, and are never listed with the rest
-    let same_room = if secret::is_secret(video) { secret::is_secret } else { is_video };
+    // and songs list the songs of their folder
+    let same_room = if secret::is_secret(video) { secret::is_secret } else if is_audio(video) { is_audio } else { is_video };
     let mut videos: Vec<PathBuf> = files_beside(video).into_iter().filter(|p| same_room(p)).collect();
     videos.sort_by(|a, b| episode_order(a, b));
     videos
@@ -100,6 +107,16 @@ pub fn subtitles_for(video: &Path) -> Vec<PathBuf> {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn songs_list_the_songs_of_the_folder_and_films_leave_them_out() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["2 b.MP3", "10 c.flac", "1 a.opus", "film.mp4", "cover.jpg"] {
+            fs::write(dir.path().join(name), b"x").unwrap();
+        }
+        assert_eq!(names(&videos_beside(&dir.path().join("2 b.MP3"))), ["1 a.opus", "2 b.MP3", "10 c.flac"]);
+        assert_eq!(names(&videos_beside(&dir.path().join("film.mp4"))), ["film.mp4"]);
+    }
 
     fn names(paths: &[PathBuf]) -> Vec<String> {
         paths.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect()
