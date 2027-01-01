@@ -6,10 +6,13 @@
   import { t } from "./i18n.svelte";
   import { clock, send, type Snapshot } from "./api";
   import { audios } from "./media";
+  import { covers, outlines } from "./rows.svelte";
+  import { decode } from "./bars";
+  import { barsPath } from "./outline";
   import { chooseSongs, playlists, watchPlaylists } from "./playlists.svelte";
   import Icon from "./Icon.svelte";
 
-  let { view, apart }: { view: Snapshot; apart: boolean } = $props();
+  let { view, apart, onOpen, onSettings }: { view: Snapshot; apart: boolean; onOpen: () => void; onSettings: () => void } = $props();
 
   const tab = $derived(playlists.tab);
   const chosen = $derived(playlists.all.find((l) => l.name === tab));
@@ -22,6 +25,11 @@
   const paths = $derived(rows.map((r) => r.path).join("\n"));
   const current = $derived(rows.findIndex((r) => r.current));
   const playing = $derived(view.state === "playing");
+  const played = $derived(view.length_ms ? Math.min(1, view.time_ms / view.length_ms) : 0);
+  const shape = (path: string) => {
+    const found = outlines.known.get(path);
+    return found ? barsPath(decode(found)) : "";
+  };
   let lengths = $state<(number | null)[]>([]);
   let artists = $state<(string | null)[]>([]);
   let list: HTMLElement;
@@ -33,6 +41,9 @@
   let menuWidth = $state(0);
   let menuHeight = $state(0);
   let problem = $state("");
+  // a song of a playlist being dragged to another place: `to` is the gap it would drop into
+  let held: { path: string; x: number; y: number } | null = null;
+  let moving = $state<{ path: string; to: number } | null>(null);
 
   $effect(() => {
     queued;
@@ -63,9 +74,11 @@
     });
     // Escape closes the menu only, before it reaches the player and leaves the song
     const key = (e: KeyboardEvent) => {
-      if (e.code !== "Escape" || !menu) return;
+      if (e.code !== "Escape" || !(menu || moving)) return;
       e.stopImmediatePropagation();
       menu = null;
+      held = null;
+      moving = null;
     };
     window.addEventListener("keydown", key, true);
     return () => {
@@ -93,6 +106,41 @@
     problem = "";
     if (!chosen) send("jump", { index });
     else send("play_playlist", { name: chosen.name, path: rows[index].path }).catch((e) => (problem = String(e)));
+  }
+
+  function lift(e: PointerEvent, path: string) {
+    held = chosen && e.button === 0 ? { path, x: e.clientX, y: e.clientY } : null;
+  }
+
+  function carry(e: PointerEvent) {
+    if (!held) return;
+    if (!moving) {
+      if (e.buttons !== 1 || Math.hypot(e.clientX - held.x, e.clientY - held.y) < 6) return;
+      list.setPointerCapture(e.pointerId);
+    }
+    // near an edge the list runs on
+    const box = list.getBoundingClientRect();
+    if (e.clientY < box.top + 28) list.scrollTop -= 12;
+    else if (e.clientY > box.bottom - 28) list.scrollTop += 12;
+    const gap = [...list.children].findIndex((row) => {
+      const r = row.getBoundingClientRect();
+      return e.clientY < r.top + r.height / 2;
+    });
+    moving = { path: held.path, to: gap < 0 ? rows.length : gap };
+  }
+
+  function drop() {
+    if (moving && chosen) {
+      const from = chosen.songs.findIndex((s) => s.path === moving!.path);
+      // the gap is counted with the song still in its old place
+      const to = moving.to > from ? moving.to - 1 : moving.to;
+      if (from >= 0 && to !== from) {
+        chosen.songs.splice(to, 0, ...chosen.songs.splice(from, 1));
+        send("playlist_move", { name: chosen.name, path: moving.path, to });
+      }
+    }
+    held = null;
+    moving = null;
   }
 
   function at(e: MouseEvent, what: { song?: string; list?: string }) {
@@ -157,26 +205,43 @@
             onclick={(e) => { swap(); e.currentTarget.blur(); }}><Icon name={apart ? "shrink" : "expand"} size={16} /></button>
   </div>
   {#if problem}<div class="problem">{t(problem)}</div>{/if}
-  <div class="songs" bind:this={list}>
+  <div class="songs" role="presentation" bind:this={list} onpointermove={carry} onpointerup={drop} onpointercancel={() => ((held = null), (moving = null))}>
     {#each rows as row, index}
       <!-- a click from the keyboard has no count: Enter plays as a double click does -->
-      <button class={["song", { current: row.current }]} title={t("ดับเบิลคลิกเพื่อเล่น")} ondblclick={() => play(index)}
+      <button class={["song", { current: row.current, lifted: moving?.path === row.path, above: moving?.to === index, below: moving?.to === rows.length && index === rows.length - 1 }]}
+              title={t(chosen ? "ดับเบิลคลิกเพื่อเล่น · ลากเพื่อจัดลำดับ" : "ดับเบิลคลิกเพื่อเล่น")} ondblclick={() => play(index)} onpointerdown={(e) => lift(e, row.path)}
               onclick={(e) => { if (e.detail === 0) play(index); else e.currentTarget.blur(); }}
-              oncontextmenu={(e) => at(e, { song: row.path })}>
-        <span class="tile">{#if row.current && playing}<span class="beat"><i></i><i></i><i></i></span>{:else}<Icon name="notes" size={16} />{/if}</span>
+              oncontextmenu={(e) => at(e, { song: row.path })} {@attach covers.wanted(row.path)} {@attach outlines.wanted(row.path)}>
+        <span class="tile">
+          {#if covers.known.get(row.path)}<img src={covers.known.get(row.path)} alt="" />{:else if !(row.current && playing)}<Icon name="notes" size={16} />{/if}
+          {#if row.current && playing}<span class="beat"><i></i><i></i><i></i></span>{/if}
+        </span>
         <span class="words">
           <span class="name">{row.name}</span>
-          {#if artists[index]}<span class="artist">{artists[index]}</span>{/if}
+          <!-- the waveform has the rest of the second line to itself, clear of the words -->
+          <span class="second">
+            {#if artists[index]}<span class="artist">{artists[index]}</span>{/if}
+            {#if outlines.known.get(row.path)}
+              <svg class="outline" viewBox="0 0 80 100" preserveAspectRatio="none" aria-hidden="true">
+                <path d={shape(row.path)} />
+                {#if row.current}<path class="done" d={shape(row.path)} style:clip-path="inset(0 {100 - played * 100}% 0 0)" />{/if}
+              </svg>
+            {/if}
+          </span>
         </span>
         <span class="length">{lengths[index] ? clock(lengths[index]!) : ""}</span>
       </button>
     {/each}
   </div>
-  {#if chosen}
-    <button class="add" onclick={(e) => { e.currentTarget.blur(); chooseSongs(chosen.name); }}>
-      {t("+ เพิ่มเพลง")} <span>{t("หรือลากไฟล์มาวาง")}</span>
-    </button>
-  {/if}
+  <div class="foot">
+    <button class="tool" title={t("เปิดไฟล์")} aria-label={t("เปิดไฟล์")} onclick={(e) => { e.currentTarget.blur(); onOpen(); }}><Icon name="folder-open" size={18} /></button>
+    {#if chosen}
+      <button class="add" title={t("หรือลากไฟล์มาวาง")} onclick={(e) => { e.currentTarget.blur(); chooseSongs(chosen.name); }}>{t("+ เพิ่มเพลง")}</button>
+    {:else}
+      <span class="space"></span>
+    {/if}
+    <button class="tool" title={`${t("ตั้งค่า")} (Ctrl + ,)`} aria-label={t("ตั้งค่า")} onclick={(e) => { e.currentTarget.blur(); onSettings(); }}><Icon name="settings" size={18} /></button>
+  </div>
 </div>
 
 {#if menu}
@@ -185,6 +250,7 @@
        style:left="{Math.max(4, Math.min(menu.x, window.innerWidth - menuWidth - 4))}px"
        style:top="{Math.max(4, Math.min(menu.y, window.innerHeight - menuHeight - 4))}px">
     {#if menu.list}
+      <button role="menuitem" onclick={() => { send("playlist_sort", { name: menu!.list }); menu = null; }}>{t("เรียงตามชื่อ")}</button>
       <button role="menuitem" onclick={() => ask(menu!.list!)}>{t("เปลี่ยนชื่อ")}</button>
       <!-- a list takes work to make: it is asked for twice -->
       <button role="menuitem" class="danger" onclick={() => { if (!sure) sure = true; else { send("playlist_delete", { name: menu!.list }); menu = null; } }}>
@@ -222,11 +288,22 @@
   .pop:hover { background: rgba(255, 255, 255, 0.12); }
   .problem { flex: none; padding: 0 16px 4px; color: #ffb4a8; font-size: 12px; }
   .songs { flex: 1; min-height: 0; overflow-y: auto; padding: 0 8px 4px; }
-  .song { display: flex; width: 100%; height: 42px; gap: 12px; align-items: center; padding: 0 10px; border-radius: 12px; text-align: left; }
+  .song { display: flex; width: 100%; height: 46px; gap: 12px; align-items: center; padding: 0 10px; border-radius: 12px; text-align: left; }
+  .second { display: flex; align-items: center; gap: 8px; height: 16px; min-width: 0; }
+  .outline { flex: 1; min-width: 0; height: 14px; fill: rgba(255, 255, 255, 0.28); }
+  /* the playing one fills as it goes */
+  .outline .done { fill: var(--accent); }
   .song:hover { background: rgba(255, 255, 255, 0.08); }
   .song.current { background: color-mix(in srgb, var(--accent) 18%, transparent); }
-  .tile { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 9px;
+  .lifted { opacity: 0.4; }
+  /* where the dragged song would land */
+  .above { box-shadow: 0 -2px 0 var(--accent); }
+  .below { box-shadow: 0 2px 0 var(--accent); }
+  .tile { position: relative; display: grid; place-items: center; flex: none; width: 34px; height: 34px; overflow: hidden; border-radius: 9px;
           background: linear-gradient(145deg, color-mix(in srgb, var(--accent) 45%, #1c1a30), #1c1a30); }
+  .tile img { width: 100%; height: 100%; object-fit: cover; }
+  /* over the cover, darkened so that the beat shows on any picture */
+  .tile img + .beat { position: absolute; inset: 0; height: auto; justify-content: center; padding: 10px 0; background: rgba(0, 0, 0, 0.5); }
   .beat { display: flex; align-items: flex-end; gap: 2px; height: 14px; }
   .beat i { width: 3px; height: 100%; border-radius: 2px; background: #fff; transform-origin: bottom; animation: beat 0.9s ease-in-out infinite alternate; }
   .beat i:nth-child(2) { animation-delay: -0.5s; }
@@ -235,11 +312,14 @@
   .words { display: flex; flex: 1; min-width: 0; flex-direction: column; line-height: 1.3; }
   .name, .artist { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .current .name { color: var(--accent); font-weight: 700; }
-  .artist { opacity: 0.55; font-size: 12px; }
+  .artist { flex: none; max-width: 55%; opacity: 0.55; font-size: 12px; }
   .length { opacity: 0.6; font-variant-numeric: tabular-nums; font-size: 12px; }
-  .add { flex: none; margin: 2px 10px 8px; padding: 6px; border: 1px dashed rgba(255, 255, 255, 0.25); border-radius: 12px; font-size: 13px; }
+  .foot { display: flex; flex: none; align-items: center; gap: 8px; padding: 6px 10px 8px; border-top: 1px solid rgba(255, 255, 255, 0.09); }
+  .tool { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 17px; }
+  .tool:hover { background: rgba(255, 255, 255, 0.12); }
+  .space { flex: 1; }
+  .add { flex: 1; padding: 6px; border: 1px dashed rgba(255, 255, 255, 0.25); border-radius: 12px; font-size: 13px; }
   .add:hover { border-color: var(--accent); }
-  .add span { opacity: 0.55; }
   .shade { position: fixed; inset: 0; z-index: 12; }
   .menu { position: fixed; z-index: 13; display: flex; flex-direction: column; min-width: 190px; max-width: 300px; max-height: calc(100vh - 8px); overflow-y: auto; padding: 6px; border: 1px solid #3a365a; border-radius: 14px; background: #1d1a36; }
   .menu button { padding: 6px 12px; border-radius: 8px; text-align: left; }

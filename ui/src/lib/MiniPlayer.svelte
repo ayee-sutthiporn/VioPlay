@@ -2,9 +2,8 @@
   // The page of the small floating window: a bar with the cover, the waves and the buttons, or a round bubble whose
   // buttons come up under the pointer. Dragged anywhere that is not a button.
   import { onMount } from "svelte";
-  import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import { empty, send, type Settings, type Snapshot, type TrackInfo } from "./api";
+  import { empty, send, type Settings, type Snapshot, type TrackInfo, hear } from "./api";
   import { decode, type Waves } from "./bars";
   import { setLanguage, t } from "./i18n.svelte";
   import { action } from "./keys";
@@ -14,6 +13,7 @@
 
   let view = $state<Snapshot>(empty);
   let bubble = $state(false);
+  let pinned = $state(true);
   let info = $state<TrackInfo | null>(null);
   let waves = $state.raw<Waves | null>(null);
   let tint = $state.raw<Tint>(plain);
@@ -45,7 +45,7 @@
 
   // the shape and the language may have changed since this window was last up
   function read() {
-    send("mini_bubble").then((found) => (bubble = found as boolean));
+    send("mini_shape").then((found) => ({ bubble, pinned } = found as { bubble: boolean; pinned: boolean }));
     send("get_settings").then((found) => {
       const settings = found as Settings;
       step = settings.seek_step_seconds;
@@ -56,6 +56,7 @@
   const expand = () => send("mini_close");
   const shut = () => getCurrentWindow().close();
   const swap = () => send("mini_switch").then((found) => (bubble = found as boolean));
+  const pin = () => send("mini_pin").then((found) => (pinned = found as boolean));
   const release = (e: Event) => (e.currentTarget as HTMLElement).blur();
   const onButton = (e: Event) => !!(e.target as HTMLElement).closest(".control");
 
@@ -84,7 +85,7 @@
 
   onMount(() => {
     read();
-    const stop = listen<Snapshot>("snapshot", (e) => (view = e.payload));
+    const stop = hear<Snapshot>("snapshot", (found) => (view = found));
     return () => stop.then((off) => off());
   });
 </script>
@@ -92,9 +93,10 @@
 <svelte:window onkeydown={keydown} onfocus={read} oncontextmenu={(e) => e.preventDefault()}
                onwheel={(e) => send("set_volume", { percent: view.volume + (e.deltaY < 0 ? 5 : -5) })} />
 
-{#snippet button(name: string, icon: "backward" | "forward" | "play" | "pause" | "expand" | "swap" | "close", size: number, run: () => void, extra = "")}
+{#snippet button(name: string, icon: "backward" | "forward" | "play" | "pause" | "expand" | "swap" | "close" | "pin" | "unpin", size: number, run: () => void, extra = "")}
   <button class="control {extra}" title={t(name)} aria-label={t(name)} onclick={(e) => { run(); release(e); }}><Icon name={icon} {size} /></button>
 {/snippet}
+{#snippet pinning()}{@render button(pinned ? "เลิกอยู่บนสุด" : "อยู่บนสุดเสมอ", pinned ? "pin" : "unpin", 13, pin, pinned ? "" : "off")}{/snippet}
 {#snippet previous()}{@render button("ก่อนหน้า", "backward", bubble ? 14 : 16, () => send("step", { offset: -1 }))}{/snippet}
 {#snippet next()}{@render button("ถัดไป", "forward", bubble ? 14 : 16, () => send("step", { offset: 1 }))}{/snippet}
 {#snippet cover()}
@@ -122,6 +124,7 @@
       </div>
       <div class="row">
         {@render button("สลับรูปแบบ", "swap", 13, swap)}
+        {@render pinning()}
         {@render button("ปิดโปรแกรม", "close", 13, shut)}
       </div>
     </div>
@@ -134,6 +137,7 @@
     </div>
     <div class="side">
       <div class="row small">
+        {@render pinning()}
         {@render button("สลับรูปแบบ", "swap", 13, swap)}
         {@render button("ขยาย", "expand", 13, expand)}
         {@render button("ปิดโปรแกรม", "close", 13, shut)}
@@ -170,6 +174,7 @@
   .side { display: flex; flex: none; flex-direction: column; align-items: flex-end; gap: 8px; }
   .small { gap: 0; opacity: 0.75; }
   .small button { width: 24px; height: 24px; }
+  .mini :global(.off) { opacity: 0.5; }
   .bar .main { width: 32px; height: 32px; color: #14101f; background: #fff; }
   .progress { position: absolute; bottom: 0; left: 0; height: 3px; background: linear-gradient(90deg, var(--a), var(--b)); }
 

@@ -29,7 +29,7 @@ fn stem(path: &Path) -> String {
 }
 
 /// Digits compare as numbers, so E2 comes before E10.
-fn natural(a: &str, b: &str) -> Ordering {
+pub(crate) fn natural(a: &str, b: &str) -> Ordering {
     let (mut a, mut b) = (a.chars().peekable(), b.chars().peekable());
     loop {
         match (a.peek().copied(), b.peek().copied()) {

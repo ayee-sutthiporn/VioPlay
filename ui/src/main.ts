@@ -4,7 +4,8 @@ import "@fontsource-variable/noto-sans-thai";
 import App from "./App.svelte";
 import SongsWindow from "./lib/SongsWindow.svelte";
 import MiniPlayer from "./lib/MiniPlayer.svelte";
+import MusicApp from "./lib/MusicApp.svelte";
 
-// the song list pulled out of the player, and the small floating player, are windows of their own running the same page
+// songs have a window of their own; so do the list pulled out of it and the small floating player. All run this one page
 const label = getCurrentWindow().label;
-mount(label === "songs" ? SongsWindow : label === "mini" ? MiniPlayer : App, { target: document.getElementById("app")! });
+mount(label === "music" ? MusicApp : label === "songs" ? SongsWindow : label === "mini" ? MiniPlayer : App, { target: document.getElementById("app")! });

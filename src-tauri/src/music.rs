@@ -5,14 +5,16 @@ use crate::{pictures, secret::Room};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::Serialize;
 use std::{
+    collections::HashMap,
     io::Read,
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
+    sync::{LazyLock, Mutex},
 };
 use tauri::State;
 use vioplay_core::{
-    music::{self, Analyzer, Tags},
+    music::{self, Analyzer, Outline, Tags},
     playlist,
 };
 
@@ -39,8 +41,9 @@ fn output(tool: &str, before: &[&str], track: &Path, after: &[&str]) -> Option<V
 }
 
 /// The picture inside the file, or else the one of its folder, small.
-fn cover(track: &Path) -> Option<String> {
-    let shrink = ["-an", "-frames:v", "1", "-vf", "scale=360:360:force_original_aspect_ratio=decrease", "-f", "image2pipe", "-vcodec", "mjpeg", "-"];
+fn cover(track: &Path, side: u32) -> Option<String> {
+    let scale = format!("scale={side}:{side}:force_original_aspect_ratio=decrease");
+    let shrink = ["-an", "-frames:v", "1", "-vf", &scale, "-f", "image2pipe", "-vcodec", "mjpeg", "-"];
     let from = |picture: &Path| output("ffmpeg", &["-v", "quiet", "-nostdin", "-i"], picture, &shrink);
     let jpeg = from(track).or_else(|| from(&music::folder_cover(track)?))?;
     Some(format!("data:image/jpeg;base64,{}", STANDARD.encode(jpeg)))
@@ -75,18 +78,37 @@ pub struct Track {
 pub async fn track_info(room: State<'_, Room>, path: String) -> Result<Track, String> {
     let path = song(&room, path)?;
     tauri::async_runtime::spawn_blocking(move || {
-        Track { tags: tags_of(&path), cover: cover(&path) }
+        Track { tags: tags_of(&path), cover: cover(&path, 360) }
     })
     .await
     .map_err(|e| e.to_string())
 }
 
-fn analyse(track: &Path) -> Option<music::Picture> {
-    let rate = music::SAMPLE_RATE.to_string();
+/// The cover for a row of the song list, read once a run.
+#[tauri::command]
+pub async fn track_thumb(room: State<'_, Room>, path: String) -> Result<Option<String>, String> {
+    static KNOWN: LazyLock<Mutex<HashMap<PathBuf, Option<String>>>> = LazyLock::new(Mutex::default);
+    let path = song(&room, path)?;
+    if let Some(known) = KNOWN.lock().ok().and_then(|k| k.get(&path).cloned()) {
+        return Ok(known);
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let found = cover(&path, 72);
+        if let Ok(mut known) = KNOWN.lock() {
+            known.insert(path, found.clone());
+        }
+        found
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// The sound of a track, one channel of 16 bit numbers, handed over piece by piece.
+fn listen(track: &Path, rate: u32, mut take: impl FnMut(&[i16])) -> Option<()> {
+    let rate = rate.to_string();
     let after = ["-vn", "-ac", "1", "-ar", &rate, "-t", LONGEST, "-f", "s16le", "-"];
     let mut child = run("ffmpeg", &["-v", "quiet", "-nostdin", "-i"], track, &after)?;
     let mut sound = child.stdout.take()?;
-    let mut analyzer = Analyzer::default();
     let (mut buffer, mut held) = ([0u8; 16 * 1024], 0);
     loop {
         let read = match sound.read(&mut buffer[held..]) {
@@ -94,7 +116,7 @@ fn analyse(track: &Path) -> Option<music::Picture> {
             Ok(read) => held + read,
         };
         let samples: Vec<i16> = buffer[..read].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
-        analyzer.feed(&samples);
+        take(&samples);
         // a sample cut in half waits for its other byte
         held = read % 2;
         if held == 1 {
@@ -102,6 +124,35 @@ fn analyse(track: &Path) -> Option<music::Picture> {
         }
     }
     let _ = child.wait();
+    Some(())
+}
+
+/// The small waveform for a row of the song list, worked out once a run.
+#[tauri::command]
+pub async fn track_outline(room: State<'_, Room>, path: String) -> Result<Option<String>, String> {
+    static KNOWN: LazyLock<Mutex<HashMap<PathBuf, Option<String>>>> = LazyLock::new(Mutex::default);
+    let path = song(&room, path)?;
+    if let Some(known) = KNOWN.lock().ok().and_then(|k| k.get(&path).cloned()) {
+        return Ok(known);
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut outline = Outline::default();
+        let found = listen(&path, music::ROW_RATE, |samples| outline.feed(samples))
+            .map(|()| outline.finish())
+            .filter(|points| !points.is_empty())
+            .map(|points| STANDARD.encode(points));
+        if let Ok(mut known) = KNOWN.lock() {
+            known.insert(path, found.clone());
+        }
+        found
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+fn analyse(track: &Path) -> Option<music::Picture> {
+    let mut analyzer = Analyzer::default();
+    listen(track, music::SAMPLE_RATE, |samples| analyzer.feed(samples))?;
     Some(analyzer.finish()).filter(|picture| !picture.bars.is_empty())
 }
 

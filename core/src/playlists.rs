@@ -12,6 +12,26 @@ const LONGEST_NAME: usize = 40;
 pub struct Named {
     pub name: String,
     pub songs: Vec<PathBuf>,
+    /// The listener put the songs in this order; otherwise they go by name.
+    pub manual: bool,
+}
+
+/// A name as it is looked up in a dictionary: Thai writes some vowels before the consonant they are read after.
+fn sort_key(song: &Path) -> String {
+    let mut name: Vec<char> = playlist::title(song).to_lowercase().chars().collect();
+    let mut i = 0;
+    while i + 1 < name.len() {
+        if ('\u{0e40}'..='\u{0e44}').contains(&name[i]) {
+            name.swap(i, i + 1);
+            i += 1;
+        }
+        i += 1;
+    }
+    name.into_iter().collect()
+}
+
+fn by_name(songs: &mut [PathBuf]) {
+    songs.sort_by(|a, b| playlist::natural(&sort_key(a), &sort_key(b)));
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -44,7 +64,7 @@ impl Playlists {
 
     pub fn create(&mut self, name: &str) -> Result<String, &'static str> {
         let name = self.usable(name, None)?;
-        self.lists.push(Named { name: name.clone(), songs: Vec::new() });
+        self.lists.push(Named { name: name.clone(), ..Named::default() });
         Ok(name)
     }
 
@@ -70,6 +90,33 @@ impl Playlists {
             if !list.songs.contains(song) {
                 list.songs.push(song.clone());
             }
+        }
+        if !list.manual {
+            by_name(&mut list.songs);
+        }
+    }
+
+    /// Puts a song at another place in its list; the order is the listener's from then on.
+    pub fn move_song(&mut self, name: &str, song: &Path, to: usize) {
+        let Some(list) = self.get_mut(name) else { return };
+        let Some(from) = list.songs.iter().position(|s| s == song) else { return };
+        let moved = list.songs.remove(from);
+        list.songs.insert(to.min(list.songs.len()), moved);
+        list.manual = true;
+    }
+
+    /// Back to the order of the names.
+    pub fn sort(&mut self, name: &str) {
+        if let Some(list) = self.get_mut(name) {
+            list.manual = false;
+            by_name(&mut list.songs);
+        }
+    }
+
+    /// Lists kept before they were sorted are put in order.
+    pub fn tidy(&mut self) {
+        for list in self.lists.iter_mut().filter(|l| !l.manual) {
+            by_name(&mut list.songs);
         }
     }
 
@@ -130,6 +177,21 @@ mod tests {
         assert_eq!(all.get("a").unwrap().songs, songs(&["1.mp3", "2.flac"]));
         all.remove("a", Path::new("1.mp3"));
         assert_eq!(all.get("a").unwrap().songs, songs(&["2.flac"]));
+    }
+
+    #[test]
+    fn songs_go_by_name_until_the_listener_moves_one() {
+        let mut all = Playlists::default();
+        all.create("a").unwrap();
+        all.add("a", &songs(&["x/10.mp3", "y/2.mp3", "z/เก.mp3", "z/ขา.mp3"]));
+        assert_eq!(all.get("a").unwrap().songs, songs(&["y/2.mp3", "x/10.mp3", "z/เก.mp3", "z/ขา.mp3"]));
+        all.move_song("a", Path::new("z/ขา.mp3"), 0);
+        all.add("a", &songs(&["1.mp3"]));
+        assert_eq!(all.get("a").unwrap().songs, songs(&["z/ขา.mp3", "y/2.mp3", "x/10.mp3", "z/เก.mp3", "1.mp3"]));
+        all.move_song("a", Path::new("z/ขา.mp3"), 99);
+        assert_eq!(all.get("a").unwrap().songs.last().unwrap(), Path::new("z/ขา.mp3"));
+        all.sort("a");
+        assert_eq!(all.get("a").unwrap().songs, songs(&["1.mp3", "y/2.mp3", "x/10.mp3", "z/เก.mp3", "z/ขา.mp3"]));
     }
 
     #[test]

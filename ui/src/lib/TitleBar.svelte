@@ -5,10 +5,12 @@
   import { send } from "./api";
   import logo from "./logo.svg?raw";
 
-  let { title, maximized, onHome }: { title: string; maximized: boolean; onHome: () => void } = $props();
-  const main = async (action: (window: Window) => Promise<void>) => {
-    const found = (await Window.getByLabel("main")) ?? getCurrentWindow();
-    await action(found);
+  let { title, maximized, onHome, onMinimize = null, fixed = false, home }:
+    { title: string; maximized: boolean; onHome: () => void; onMinimize?: (() => void) | null; fixed?: boolean; home?: string } = $props();
+  // the film's controls lie over its window, which is the one meant; any other page means its own
+  const own = async (action: (window: Window) => Promise<void>) => {
+    const here = getCurrentWindow();
+    await action((here.label === "controls" ? await Window.getByLabel("main") : null) ?? here);
   };
   let pressed: { x: number; y: number } | null = null;
   function down(e: PointerEvent) {
@@ -25,22 +27,25 @@
 </script>
 
 <div class="titlebar">
-  <button class="logo" title={t("กลับหน้าหลัก")} onclick={(e) => { e.currentTarget.blur(); onHome(); }}>
+  <button class="logo" title={home ?? t("กลับหน้าหลัก")} onclick={(e) => { e.currentTarget.blur(); onHome(); }}>
     <span class="mark">{@html logo}</span>VioPlay
   </button>
-  <div class="drag" role="presentation" onpointerdown={down} onpointermove={move} ondblclick={() => main((w) => w.toggleMaximize())}>
+  <div class="drag" role="presentation" onpointerdown={down} onpointermove={move} ondblclick={() => { if (!fixed) own((w) => w.toggleMaximize()); }}>
     <span>{title}</span>
   </div>
-  <button class="control" title={t("ย่อหน้าต่าง")} aria-label={t("ย่อหน้าต่าง")} onclick={() => main((w) => w.minimize())}>
+  <button class="control" title={t(onMinimize ? "ย่อเป็นมินิเพลเยอร์" : "ย่อหน้าต่าง")} aria-label={t("ย่อหน้าต่าง")}
+          onclick={(e) => { e.currentTarget.blur(); if (onMinimize) onMinimize(); else own((w) => w.minimize()); }}>
     <svg viewBox="0 0 10 10"><path d="M0 5h10" /></svg>
   </button>
+  {#if !fixed}
   <button class="control" title={t(maximized ? "คืนขนาดหน้าต่าง" : "ขยายหน้าต่าง")} aria-label={t("ขยายหน้าต่าง")}
-          onclick={(e) => { e.currentTarget.blur(); main((w) => w.toggleMaximize()); }}>
+          onclick={(e) => { e.currentTarget.blur(); own((w) => w.toggleMaximize()); }}>
     <svg viewBox="0 0 10 10">
       {#if maximized}<path d="M.5 2.5h7v7h-7zM2.5 2.5v-2h7v7h-2" />{:else}<path d="M.5.5h9v9h-9z" />{/if}
     </svg>
   </button>
-  <button class="control close" title={t("ปิด")} aria-label={t("ปิด")} onclick={() => main((w) => w.close())}>
+  {/if}
+  <button class="control close" title={t("ปิด")} aria-label={t("ปิด")} onclick={() => own((w) => w.close())}>
     <svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10" /></svg>
   </button>
 </div>
@@ -48,7 +53,7 @@
 {#if !maximized}
   {#each edges as edge}
     <div class="edge {edge}" role="presentation"
-         onpointerdown={(e) => { if (e.button === 0) { e.preventDefault(); main((w) => w.startResizeDragging(edge)); } }}></div>
+         onpointerdown={(e) => { if (e.button === 0) { e.preventDefault(); own((w) => w.startResizeDragging(edge)); } }}></div>
   {/each}
 {/if}
 

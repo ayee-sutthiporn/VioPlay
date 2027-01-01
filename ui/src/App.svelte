@@ -1,17 +1,14 @@
 <script lang="ts">
   import { setLanguage, t } from "./lib/i18n.svelte";
   import { onMount } from "svelte";
-  import { listen } from "@tauri-apps/api/event";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { open } from "@tauri-apps/plugin-dialog";
-  import { aspects, empty, rates, send, type Settings, type Snapshot } from "./lib/api";
+  import { aspects, defaultSettings, empty, hear, rates, send, type Settings, type Snapshot } from "./lib/api";
   import { action, settingsKey } from "./lib/keys";
   import TitleBar from "./lib/TitleBar.svelte";
   import ControlBar from "./lib/ControlBar.svelte";
   import Playlist from "./lib/Playlist.svelte";
-  import MusicPlayer from "./lib/MusicPlayer.svelte";
-  import { audios, isMedia, videos } from "./lib/media";
-  import { playlists } from "./lib/playlists.svelte";
+  import { audios, isAudio, isMedia, videos } from "./lib/media";
   import SettingsPanel from "./lib/SettingsPanel.svelte";
   import Library from "./lib/Library.svelte";
   import Icon from "./lib/Icon.svelte";
@@ -22,13 +19,7 @@
   import UpdateBanner from "./lib/UpdateBanner.svelte";
 
   let view = $state<Snapshot>(empty);
-  let settings = $state<Settings>({
-    language: "auto", seek_step_seconds: 5, audio_languages: ["tha", "eng"], subtitle_languages: ["tha"], auto_resume: true, auto_next: true,
-    max_volume: 100, hardware_decoding: "auto", subtitle_font: "Leelawadee UI", subtitle_size: 100, subtitle_color: "#FFFFFF",
-    subtitle_outline_color: "#000000", subtitle_outline: 2, subtitle_margin: 40, audio_device: null, passthrough: false,
-    ai_enabled: false, ai_endpoint: "http://localhost:11434", ai_model: null, ai_web_names: false,
-    tmdb_enabled: false, tmdb_key: "", translator: "ollama", subtitle_ollama_model: null, subtitle_claude_model: "sonnet", whisper_model: null,
-  });
+  let settings = $state<Settings>(defaultSettings);
   let showSettings = $state(false);
   let section = $state(0); // of the settings
   // the title bar takes the top of the window, but not in full screen
@@ -50,13 +41,7 @@
   let sideways = 0;
 
   const visible = $derived(awake || showSettings || menu !== null || view.state !== "playing");
-  const message = $derived(startupError ?? view.error ?? (view.state === "failed" ? (view.music ? "เปิดเพลงนี้ไม่ได้" : "เปิดวิดีโอนี้ไม่ได้") : null));
-  // songs get the tall window of a music player; the video window comes back when they are left
-  const music = $derived(screen === "player" && view.music);
-  $effect(() => { send("set_music_window", { on: music }); });
-  // the small player is for songs only: a film brings the big window back
-  $effect(() => { if (!music) send("mini_close"); });
-
+  const message = $derived(startupError ?? view.error ?? (view.state === "failed" ? "เปิดวิดีโอนี้ไม่ได้" : null));
   function wake() {
     awake = true;
     clearTimeout(sleep);
@@ -64,6 +49,8 @@
   }
 
   function play(path: string) {
+    // a song opens in the music window, and what is here stays as it is
+    if (isAudio(path)) return void send("open_path", { path });
     screen = "player";
     send("open_path", { path });
     wake();
@@ -114,13 +101,9 @@
     if (typeof path === "string") play(path);
   }
 
-  /** The music button of the main page: on with last time's songs, or else the first are chosen. */
+  /** The music button of the main page: the music window, on what was playing, or else the first songs are chosen. */
   async function toMusic() {
-    if (await send("music_resume")) {
-      screen = "player";
-      wake();
-      return;
-    }
+    if (await send("music_resume")) return;
     const path = await open({ filters: [{ name: t("เพลง"), extensions: audios }] });
     if (typeof path === "string") play(path);
   }
@@ -147,9 +130,6 @@
   function cycle(command: string, ids: number[], chosen: number | null) {
     if (ids.length) send(command, { id: ids[(ids.indexOf(chosen ?? ids[0]) + 1) % ids.length] });
   }
-
-  /** Keys that mean nothing while a song plays. */
-  const forPictures = ["toggle_fullscreen", "playlist", "picture", "cycle_aspect", "rate_by", "cycle_audio", "cycle_subtitle", "delay_subtitle", "delay_audio"];
 
   function keydown(e: KeyboardEvent) {
     if (e.ctrlKey && e.shiftKey && e.code === "KeyH") {
@@ -186,14 +166,13 @@
       return;
     }
     // Enter on a button of a menu or a panel presses that button
-    if (e.code.endsWith("Enter") && (e.target as HTMLElement).closest?.(".menu, .panel, aside, .music")) return;
+    if (e.code.endsWith("Enter") && (e.target as HTMLElement).closest?.(".menu, .panel, aside")) return;
     const found = action(e.code, e.ctrlKey, settings.seek_step_seconds);
     if (!found) return;
     e.preventDefault();
     wake();
     const [command, args] = found;
     if (command === "toggle_fullscreen" && e.repeat) return;
-    if (view.music && forPictures.includes(command)) return;
     if (command === "volume_by") volumeBy(args.step as number);
     else if (command === "playlist") togglePlaylist();
     else if (command === "picture") showPicture = !showPicture;
@@ -223,7 +202,7 @@
   function wheel(e: WheelEvent) {
     if (screen !== "player") return; // the page scrolls itself
     wake();
-    if ((e.target as HTMLElement).closest("aside, .panel, .menu, .songlist")) return; // those scroll themselves
+    if ((e.target as HTMLElement).closest("aside, .panel, .menu")) return; // those scroll themselves
     if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
       sideways += e.deltaX;
       for (; sideways >= 100; sideways -= 100) send("seek_by", { ms: settings.seek_step_seconds * 1000 });
@@ -245,11 +224,16 @@
   onMount(() => {
     wake();
     const stop = [
-      listen<Snapshot>("snapshot", (e) => (view = e.payload)),
-      listen<string>("open-file", (e) => play(e.payload)),
+      hear<Snapshot>("snapshot", (found) => (view = found)),
+      hear<string>("open-file", play),
+      // the window was closed while songs go on: nothing is left open behind it, the secret room least of all
+      hear("film-closed", goHome),
+      hear("settings-changed", async () => {
+        settings = (await send("get_settings")) as Settings;
+        if (screen === "library") library.reload();
+      }),
       getCurrentWebview().onDragDropEvent((e) => {
-        // over a playlist the song list takes the files
-        if (e.payload.type !== "drop" || (music && playlists.tab)) return;
+        if (e.payload.type !== "drop") return;
         const video = e.payload.paths.find(isMedia);
         const subtitle = e.payload.paths.find((p) => /\.(srt|ass)$/i.test(p));
         if (video) play(video);
@@ -272,10 +256,7 @@
                oncontextmenu={(e) => e.preventDefault()}
                onresize={() => { if (view.aspect === "fill") send("set_aspect", { aspect: "fill" }); }} />
 
-{#if music}
-  <MusicPlayer {view} step={settings.seek_step_seconds} onOpen={pickFile} onSettings={() => (showSettings = !showSettings)} />
-  {#if message}<div class="notice">{t(message)}</div>{/if}
-{:else if screen === "player"}
+{#if screen === "player"}
   <div class={["picture", { idle: !visible }]} role="presentation" onpointerdown={down} onpointermove={move}
        ondblclick={() => send("toggle_fullscreen")} oncontextmenu={(e) => (menu = { x: e.clientX, y: e.clientY })}></div>
 
@@ -300,13 +281,13 @@
   {/if}
 {/if}
 
-{#if menu && screen === "player" && !music}
+{#if menu && screen === "player"}
   <PlayerMenu {view} x={menu.x} y={menu.y} onClose={() => (menu = null)} onPicture={() => (showPicture = true)}
               onPlaylist={togglePlaylist} onOpen={pickFile} onSettings={() => (showSettings = true)} onHome={toLibrary} />
 {/if}
 
 {#if !view.fullscreen}
-  <TitleBar title={screen === "player" && !music ? view.title : ""} maximized={view.maximized} onHome={goHome} />
+  <TitleBar title={screen === "player" ? view.title : ""} maximized={view.maximized} onHome={goHome} />
 {/if}
 
 <Library bind:this={library} hidden={screen !== "library"} onPlay={play} onSettings={() => (showSettings = true)}

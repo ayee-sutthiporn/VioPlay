@@ -1,9 +1,9 @@
 <script lang="ts">
   // The page of the song list's own window: the list, its edges to resize it by, and the player's keys.
   import { onMount } from "svelte";
-  import { listen } from "@tauri-apps/api/event";
+  import { emitTo, listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import { empty, send, type Settings, type Snapshot } from "./api";
+  import { empty, send, type Settings, type Snapshot, hear } from "./api";
   import { setLanguage } from "./i18n.svelte";
   import { action } from "./keys";
   import SongList from "./SongList.svelte";
@@ -49,7 +49,7 @@
 
   onMount(() => {
     read();
-    const stop = listen<Snapshot>("snapshot", (e) => (view = e.payload));
+    const stop = hear<Snapshot>("snapshot", (found) => (view = found));
     return () => stop.then((off) => off());
   });
 </script>
@@ -57,7 +57,7 @@
 <svelte:window onkeydown={keydown} onfocus={read} oncontextmenu={(e) => e.preventDefault()} />
 
 <div class="window" style:--a={tint[0]}>
-  <SongList {view} apart />
+  <SongList {view} apart onOpen={() => emitTo("music", "songs-action", "open")} onSettings={() => emitTo("music", "songs-action", "settings")} />
 </div>
 {#each edges as edge}
   <div class="edge {edge}" role="presentation"

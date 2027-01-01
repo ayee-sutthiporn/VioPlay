@@ -18,6 +18,8 @@ const MARGIN: f64 = 16.0;
 #[serde(default)]
 struct Kept {
     bubble: bool,
+    /// Let other windows cover it. It floats above them unless the pin is taken out.
+    loose: bool,
     /// Where it was left, in screen pixels.
     at: Option<(i32, i32)>,
 }
@@ -83,35 +85,35 @@ fn window(app: &AppHandle) -> Option<WebviewWindow> {
         .shadow(false)
         .resizable(false)
         .maximizable(false)
-        .always_on_top(true)
+        .always_on_top(!app.state::<Mini>().kept().loose)
         .visible(false)
         .build()
         .ok()?;
     let handle = app.clone();
     window.on_window_event(move |event| match event {
-        WindowEvent::Moved(at) if shown(&handle) => handle.state::<Mini>().change(|k| k.at = Some((at.x, at.y))),
-        // closing the small player closes the app, which the main window knows how to do
+        // minimised, Windows parks it far off the screen: that is not a place to remember
+        WindowEvent::Moved(at) if shown(&handle) && at.x > -30_000 => handle.state::<Mini>().change(|k| k.at = Some((at.x, at.y))),
+        // closing the small player ends the music
         WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
-            if let Some(main) = handle.get_webview_window("main") {
-                let _ = main.close();
-            }
+            crate::windows::close_music(&handle);
         }
         _ => {}
     });
     Some(window)
 }
 
-/// The big windows give way to the small one. Answers whether it is a bubble.
+/// The music windows give way to the small one. Answers whether it is a bubble.
 #[tauri::command]
 pub async fn mini_open(app: AppHandle) -> Result<bool, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let kept = app.state::<Mini>().kept();
         let small = window(&app).ok_or("เปิดมินิเพลเยอร์ไม่ได้")?;
         place(&small, kept.bubble, kept.at);
+        let _ = small.unminimize();
         small.show().map_err(|_| "เปิดมินิเพลเยอร์ไม่ได้")?;
         let _ = small.set_focus();
-        for label in ["songs", "controls", "main"] {
+        for label in [shape::LIST, shape::PLAYER] {
             if let Some(big) = app.get_webview_window(label) {
                 let _ = big.hide();
             }
@@ -123,7 +125,7 @@ pub async fn mini_open(app: AppHandle) -> Result<bool, String> {
     .map_err(Into::into)
 }
 
-/// Back to the big windows. Nothing happens when the small one is not up.
+/// Back to the music window. Nothing happens when the small one is not up.
 #[tauri::command]
 pub async fn mini_close(app: AppHandle) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || restore(&app)).await.map_err(|e| e.to_string())
@@ -134,23 +136,34 @@ pub fn restore(app: &AppHandle) {
     if !shown(app) {
         return;
     }
-    for label in ["main", "controls"] {
-        if let Some(big) = app.get_webview_window(label) {
-            let _ = big.show();
-        }
-    }
-    shape::show(app);
-    if let Some(controls) = app.get_webview_window("controls") {
-        let _ = controls.set_focus();
-    }
+    // the small one goes after the big one is up, so that the app is never without a window
+    shape::open(app);
     if let Some(small) = app.get_webview_window(LABEL) {
         let _ = small.hide();
     }
 }
 
+#[derive(Serialize)]
+pub struct Shown {
+    bubble: bool,
+    pinned: bool,
+}
+
 #[tauri::command]
-pub fn mini_bubble(app: AppHandle, mini: State<Mini>) -> bool {
-    mini.kept().bubble && shown(&app)
+pub fn mini_shape(mini: State<Mini>) -> Shown {
+    let kept = mini.kept();
+    Shown { bubble: kept.bubble, pinned: !kept.loose }
+}
+
+/// Puts the pin in or takes it out. Answers whether it is in.
+#[tauri::command]
+pub fn mini_pin(app: AppHandle, mini: State<Mini>) -> bool {
+    let loose = !mini.kept().loose;
+    mini.change(|k| k.loose = loose);
+    if let Some(small) = app.get_webview_window(LABEL) {
+        let _ = small.set_always_on_top(!loose);
+    }
+    !loose
 }
 
 /// Bar or bubble; the window changes about the same corner that is nearest the edge of the screen.

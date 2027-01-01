@@ -1,7 +1,12 @@
+//! Films and songs have windows of their own: closing one leaves the other, and closing the last one ends the app.
+//!
 //! The picture is drawn into a child of the main window. The controls live in a second, see-through window that the main
 //! window owns and that is kept exactly over its client area: a web view cannot be layered over VLC inside one window.
 
-use tauri::{App, AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use crate::{mini, secret::Room, session::{Music, Session}, shape};
+use std::path::{Path, PathBuf};
+use tauri::{App, AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use vioplay_core::playlist;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 /// The height of the title bar in TitleBar.svelte.
@@ -23,6 +28,8 @@ pub fn setup(app: &mut App) -> Result<isize, Box<dyn std::error::Error>> {
         )
     } as isize;
 
+    // started on a song, only the music window comes up
+    let film = !std::env::args().nth(1).is_some_and(|path| playlist::is_audio(Path::new(&path)));
     let controls = WebviewWindowBuilder::new(app, "controls", WebviewUrl::App("index.html".into()))
         .owner(&main)?
         .transparent(true)
@@ -30,23 +37,25 @@ pub fn setup(app: &mut App) -> Result<isize, Box<dyn std::error::Error>> {
         .shadow(false)
         .resizable(false)
         .skip_taskbar(true)
+        .visible(film)
         .build()?;
     fit(&main, &controls, video);
-    controls.set_focus()?;
+    if film {
+        main.show()?;
+        controls.set_focus()?;
+    }
 
     let (host, overlay, handle) = (main.clone(), controls.clone(), app.handle().clone());
-    let follower = handle.clone();
     main.on_window_event(move |event| match event {
         WindowEvent::Moved(_) | WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
             fit(&host, &overlay, video);
-            crate::shape::follow(&follower);
         }
         WindowEvent::Focused(true) => {
             let _ = overlay.set_focus();
         }
         WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
-            quit(&handle);
+            close_film(&handle);
         }
         _ => {}
     });
@@ -54,10 +63,84 @@ pub fn setup(app: &mut App) -> Result<isize, Box<dyn std::error::Error>> {
     controls.on_window_event(move |event| {
         if let WindowEvent::CloseRequested { api, .. } = event {
             api.prevent_close();
-            quit(&handle);
+            close_film(&handle);
         }
     });
     Ok(video)
+}
+
+fn seen(app: &AppHandle, label: &str) -> bool {
+    app.get_webview_window(label).is_some_and(|w| w.is_visible().unwrap_or(false))
+}
+
+#[tauri::command]
+pub fn show_film_window(app: AppHandle) {
+    show_film(&app);
+}
+
+/// Brings the film window up, as it was.
+pub fn show_film(app: &AppHandle) {
+    let (Some(main), Some(controls)) = (app.get_webview_window("main"), app.get_webview_window("controls")) else { return };
+    let _ = main.show();
+    let _ = main.unminimize();
+    let _ = controls.show();
+    fit(&main, &controls, app.state::<Video>().0);
+    let _ = controls.set_focus();
+}
+
+/// Brings the music window up, unless the small player is standing in for it. Not to be called on the windows' own thread.
+pub fn show_music(app: &AppHandle) {
+    if !mini::shown(app) {
+        shape::open(app);
+    }
+}
+
+/// A file to be played, wherever it was asked for. Not to be called on the windows' own thread.
+pub fn open(app: &AppHandle, path: PathBuf, from_film: bool) {
+    if !(app.state::<Room>().allows(&path) && path.is_file()) {
+        return;
+    }
+    if playlist::is_audio(&path) {
+        show_music(app);
+        app.state::<Music>().0.send(move |player, now| player.open(&path, now));
+        return;
+    }
+    show_film(app);
+    if from_film {
+        app.state::<Session>().send(move |player, now| player.open(&path, now));
+    } else {
+        // the film page has to turn to its player first; it then asks for the file itself
+        let _ = app.emit_to("controls", "open-file", path.to_string_lossy());
+    }
+}
+
+/// The film window is closed: with music on, only the film ends.
+pub fn close_film(app: &AppHandle) {
+    if !(seen(app, shape::PLAYER) || mini::shown(app)) {
+        return quit(app);
+    }
+    for label in ["controls", "main"] {
+        if let Some(window) = app.get_webview_window(label) {
+            let _ = window.hide();
+        }
+    }
+    app.state::<Session>().stop();
+    // the page goes back to the library, and out of the secret room
+    let _ = app.emit_to("controls", "film-closed", ());
+}
+
+/// The music window (or the small player) is closed: with a film window up, only the music ends.
+pub fn close_music(app: &AppHandle) {
+    if !seen(app, "main") {
+        return quit(app);
+    }
+    shape::closing(app);
+    for label in [shape::LIST, shape::PLAYER, mini::LABEL] {
+        if let Some(window) = app.get_webview_window(label) {
+            let _ = window.hide();
+        }
+    }
+    app.state::<Music>().0.stop();
 }
 
 /// The windows go at once; the tidying up happens aside. It must not run on the thread of the windows: the player asks
@@ -73,8 +156,11 @@ fn quit(app: &AppHandle) {
         if let Some(jobs) = app.try_state::<crate::subtitles::Jobs>() {
             jobs.stop(None);
         }
-        if let Some(session) = app.try_state::<crate::session::Session>() {
+        if let Some(session) = app.try_state::<Session>() {
             session.close();
+        }
+        if let Some(music) = app.try_state::<Music>() {
+            music.0.close();
         }
         app.exit(0);
     });

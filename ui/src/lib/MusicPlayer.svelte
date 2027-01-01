@@ -2,9 +2,8 @@
   // The face of the app while a song plays: tall, in the colours of the song's cover, the song on top with the waves
   // moving to it and the song lists below. With the list pulled out into its own window, only the top is left.
   import { onMount } from "svelte";
-  import { listen } from "@tauri-apps/api/event";
   import { t } from "./i18n.svelte";
-  import { clock, send, type Snapshot, type TrackInfo } from "./api";
+  import { clock, send, type Snapshot, type TrackInfo, hear } from "./api";
   import { decode, type Waves } from "./bars";
   import { colours, known, styles, type Colour, type Style } from "./visualizer";
   import Visualizer from "./Visualizer.svelte";
@@ -28,6 +27,7 @@
     localStorage.setItem("vioplay.music.wave", style);
     localStorage.setItem("vioplay.music.colour", colour);
   });
+  let loud = $state(false); // the volume slider is out
   let apart = $state(false);
   let headHeight = $state(0);
   let dragged = $state<number | null>(null);
@@ -56,8 +56,19 @@
     if (!picture) return void (tint = plain);
     tintOf(picture).then((found) => { if (picture === cover) tint = found; });
   });
+  // Escape puts the volume slider away only, before it reaches the player and leaves the song
+  $effect(() => {
+    if (!loud) return;
+    const key = (e: KeyboardEvent) => {
+      if (e.code !== "Escape") return;
+      e.stopImmediatePropagation();
+      loud = false;
+    };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  });
   onMount(() => {
-    const stop = listen<boolean>("songs-apart", (e) => (apart = e.payload));
+    const stop = hear<boolean>("songs-apart", (found) => (apart = found));
     send("songs_apart").then((found) => (apart = found as boolean));
     return () => stop.then((off) => off());
   });
@@ -78,16 +89,28 @@
   <div class="glow"></div>
   <div class="head" bind:offsetHeight={headHeight}>
   <div class="top">
-    <span class="space"></span>
-    <button title={t("ย่อเป็นมินิเพลเยอร์")} aria-label={t("ย่อเป็นมินิเพลเยอร์")} onclick={(e) => { send("mini_open"); release(e); }}><Icon name="mini" /></button>
-    <button title={t("เปิดไฟล์")} onclick={(e) => { onOpen(); release(e); }}><Icon name="folder-open" /></button>
-    <button title={`${t("ตั้งค่า")} (Ctrl + ,)`} onclick={(e) => { onSettings(); release(e); }}><Icon name="settings" /></button>
+    <!-- the volume keeps out of the way, so that it is not taken for the song's own bar -->
+    <button class={{ open: loud }} title={`${t("ระดับเสียง")} ${view.volume}`} aria-label={t("ระดับเสียง")} aria-expanded={loud}
+            onclick={(e) => { loud = !loud; release(e); }}><Icon name={view.muted ? "speaker-off" : "speaker"} /></button>
   </div>
 
   {#snippet waveform()}
     <Visualizer {style} {colour} {tint} data={waves} {playing} time={view.time_ms} length={view.length_ms} onClick={touch}
                 onMenu={(x, y) => (choosing = { x, y })} />
   {/snippet}
+
+  {#if loud}
+    <div class="shade" role="presentation" onpointerdown={() => (loud = false)}></div>
+    <div class="loud">
+      <span class="number">{view.volume}</span>
+      <div class="upright">
+        <input type="range" min="0" max={view.max_volume} value={view.volume} aria-label={t("ระดับเสียง")}
+               style:--fill="{(view.volume / view.max_volume) * 100}%" oninput={(e) => send("set_volume", { percent: value(e) })} onchange={release} />
+      </div>
+      <button title={t("ปิดเสียง")} aria-label={t("ปิดเสียง")} aria-pressed={view.muted}
+              onclick={(e) => { send("toggle_mute"); release(e); }}><Icon name={view.muted ? "speaker-off" : "speaker"} size={18} /></button>
+    </div>
+  {/if}
 
   <div class="song">
     <div class={["art", { round: style === "circle" }]}>
@@ -134,16 +157,9 @@
     </button>
   </div>
 
-  <div class="loud">
-    <button title={t("ปิดเสียง")} onclick={(e) => { send("toggle_mute"); release(e); }}><Icon name={view.muted ? "speaker-off" : "speaker"} /></button>
-    <input type="range" min="0" max={view.max_volume} value={view.volume} style:--fill="{(view.volume / view.max_volume) * 100}%"
-           oninput={(e) => send("set_volume", { percent: value(e) })} onchange={release} />
-    <span class="number">{view.volume}</span>
   </div>
 
-  </div>
-
-  {#if !apart}<div class="panel-list"><SongList {view} {apart} /></div>{/if}
+  {#if !apart}<div class="panel-list"><SongList {view} {apart} {onOpen} {onSettings} /></div>{/if}
 </div>
 
 {#if choosing}
@@ -158,8 +174,9 @@
           background: radial-gradient(circle at 28% 34%, var(--a), transparent 52%), radial-gradient(circle at 76% 46%, var(--b), transparent 55%),
                       radial-gradient(circle at 50% 78%, var(--c), transparent 50%); }
   .head { position: relative; display: flex; flex: none; flex-direction: column; width: 100%; max-width: 460px; align-self: center; padding-bottom: 8px; }
-  .top, .seek, .controls, .loud { display: flex; flex: none; align-items: center; gap: 10px; padding: 0 20px; }
-  .top { position: absolute; z-index: 1; top: 6px; right: 0; gap: 2px; padding: 0 8px; }
+  .top, .seek, .controls { display: flex; flex: none; align-items: center; gap: 10px; padding: 0 20px; }
+  .top { position: absolute; z-index: 1; top: 6px; right: 0; left: 0; gap: 2px; padding: 0 8px; }
+  .top .open { background: rgba(255, 255, 255, 0.18); }
   button { display: grid; place-items: center; border: 0; border-radius: 17px; min-width: 34px; height: 34px; padding: 0 6px; color: #fff; background: transparent; cursor: pointer; }
   button:hover { background: rgba(255, 255, 255, 0.14); }
   .song { display: flex; flex: none; flex-direction: column; align-items: center; gap: 10px; padding: 18px 20px 0; }
@@ -180,8 +197,13 @@
   .controls button { min-width: 42px; height: 42px; border-radius: 21px; }
   .controls .on { color: var(--a); background: color-mix(in srgb, var(--a) 22%, transparent); }
   .controls .main { width: 56px; height: 56px; border-radius: 28px; color: #14101f; background: #fff; box-shadow: 0 6px 24px color-mix(in srgb, var(--a) 55%, transparent); }
-  .loud { padding: 2px 52px 0; }
-  .number { width: 26px; text-align: right; font-size: 12px; opacity: 0.75; }
+  .shade { position: fixed; inset: var(--top, 32px) 0 0; z-index: 2; }
+  .loud { position: absolute; z-index: 3; top: 44px; left: 8px; display: flex; flex-direction: column; align-items: center; gap: 6px; width: 40px; padding: 8px 0 4px;
+          border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 20px; background: rgba(20, 17, 31, 0.96); box-shadow: 0 12px 28px rgba(0, 0, 0, 0.5); }
+  /* the slider is a flat one stood on its end */
+  .upright { position: relative; width: 16px; height: 110px; }
+  .upright input { position: absolute; top: 47px; left: -47px; width: 110px; transform: rotate(-90deg); }
+  .number { font-variant-numeric: tabular-nums; font-size: 12px; opacity: 0.75; }
   input { flex: 1; min-width: 0; appearance: none; height: 16px; margin: 0; background: transparent; cursor: pointer; }
   input::-webkit-slider-runnable-track { height: 5px; border-radius: 3px;
     background: linear-gradient(90deg, var(--a), var(--b)) 0 / var(--fill) 100% no-repeat, rgba(255, 255, 255, 0.18); }

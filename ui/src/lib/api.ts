@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 
 export interface Track { id: number; label: string; language: string | null }
 export interface Item { name: string; current: boolean }
@@ -24,6 +25,18 @@ export interface Settings {
 }
 
 export const send = (command: string, args: Record<string, unknown> = {}) => invoke(command, args);
+
+/** What is said to this window: the film's player and the songs' each report to their own windows. */
+export const hear = <T>(event: string, take: (payload: T) => void) =>
+  getCurrentWebviewWindow().listen<T>(event, (e) => take(e.payload));
+
+export const defaultSettings: Settings = {
+  language: "auto", seek_step_seconds: 5, audio_languages: ["tha", "eng"], subtitle_languages: ["tha"], auto_resume: true, auto_next: true,
+  max_volume: 100, hardware_decoding: "auto", subtitle_font: "Leelawadee UI", subtitle_size: 100, subtitle_color: "#FFFFFF",
+  subtitle_outline_color: "#000000", subtitle_outline: 2, subtitle_margin: 40, audio_device: null, passthrough: false,
+  ai_enabled: false, ai_endpoint: "http://localhost:11434", ai_model: null, ai_web_names: false,
+  tmdb_enabled: false, tmdb_key: "", translator: "ollama", subtitle_ollama_model: null, subtitle_claude_model: "sonnet", whisper_model: null,
+};
 
 export const empty: Snapshot = {
   state: "idle", time_ms: 0, length_ms: 0, title: "", volume: 100, muted: false, rate: 1,

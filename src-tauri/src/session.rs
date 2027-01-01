@@ -42,7 +42,26 @@ struct View {
     error: Option<String>,
 }
 
+/// Films and songs each have a player of their own, so that both can go at once. `Session` is the film's; this is the
+/// songs'. It keeps its own volume and order of play, and writes neither the settings nor the places in films.
+pub struct Music(pub Session);
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Role {
+    Film,
+    Music,
+}
+
+/// The player that the window asking belongs to.
+pub(crate) fn of(window: &WebviewWindow) -> &Session {
+    match window.label() {
+        crate::shape::PLAYER | crate::shape::LIST | crate::mini::LABEL => &window.state::<Music>().inner().0,
+        _ => window.state::<Session>().inner(),
+    }
+}
+
 pub struct Session {
+    role: Role,
     tx: Option<Sender<Message>>,
     libvlc: PathBuf,
     /// Set when the player could not start; the window then only shows why.
@@ -67,14 +86,18 @@ pub(crate) fn data_folder() -> PathBuf {
     PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("VioPlay")
 }
 
-fn write(data: &Path, player: &Player<VlcEngine>) {
+fn write(data: &Path, player: &Player<VlcEngine>, role: Role) {
+    if role == Role::Music {
+        let _ = store::save(&data.join("music.json"), &player.prefs);
+        return;
+    }
     let _ = store::save(&data.join("settings.json"), &player.settings);
     let _ = store::save(&data.join("player.json"), &player.prefs);
     let _ = store::save(&data.join("history.json"), &player.history);
 }
 
 impl Session {
-    pub fn start(app: AppHandle, video: isize) -> Session {
+    pub fn start(app: AppHandle, video: isize, role: Role) -> Session {
         let libvlc = libvlc_folder();
         let files = std::sync::Arc::new(Mutex::new(Vec::new()));
         let (tx, rx) = mpsc::channel::<Message>();
@@ -82,12 +105,15 @@ impl Session {
         let (folder, listed) = (libvlc.clone(), files.clone());
         std::thread::spawn(move || {
             let data = data_folder();
-            if let Some(appdata) = data.parent() {
+            if let Some(appdata) = data.parent().filter(|_| role == Role::Film) {
                 import::from_old(&appdata.join("MyPlayer"), &data);
             }
             let mut settings: Settings = store::load(&data.join("settings.json"));
             settings.clamp();
-            let prefs: Prefs = store::load(&data.join("player.json"));
+            // the songs' player begins with what was set while there was only one
+            let kept = data.join("music.json");
+            let kept = if role == Role::Music && kept.is_file() { kept } else { data.join("player.json") };
+            let prefs: Prefs = store::load(&kept);
             let engine = match VlcEngine::with_options(&folder, video, &settings.engine_options(prefs.hdr_to_sdr)) {
                 Ok(engine) => engine,
                 Err(_) => return ready.send(false).unwrap_or_default(),
@@ -106,7 +132,7 @@ impl Session {
                     Ok(Message::Do(action)) => action(&mut player, now),
                     Ok(Message::Quit(done)) => {
                         player.remember();
-                        write(&data, &player);
+                        write(&data, &player, role);
                         let _ = done.send(());
                         break;
                     }
@@ -115,7 +141,7 @@ impl Session {
                 }
                 let snapshot = player.tick(now);
                 if snapshot.save {
-                    write(&data, &player);
+                    write(&data, &player, role);
                 }
                 if snapshot.music && snapshot.path != heard {
                     heard.clone_from(&snapshot.path);
@@ -124,23 +150,29 @@ impl Session {
                 if let Ok(mut listed) = listed.lock() {
                     listed.clone_from(&player.files().to_vec());
                 }
-                let fullscreen = app.get_webview_window("main").and_then(|w| w.is_fullscreen().ok()).unwrap_or(false);
+                let main = app.get_webview_window("main").filter(|_| role == Role::Film);
                 let view = View {
                     playlist_open: player.prefs.playlist_open,
                     playlist_width: player.prefs.playlist_width,
-                    fullscreen,
-                    maximized: app.get_webview_window("main").and_then(|w| w.is_maximized().ok()).unwrap_or(false),
+                    fullscreen: main.as_ref().and_then(|w| w.is_fullscreen().ok()).unwrap_or(false),
+                    maximized: main.as_ref().and_then(|w| w.is_maximized().ok()).unwrap_or(false),
                     error: None,
                     snapshot,
                 };
+                if role == Role::Film {
+                    let _ = app.emit_to("controls", "snapshot", view);
+                    continue;
+                }
                 if crate::mini::shown(&app) {
                     let _ = app.emit_to(crate::mini::LABEL, "snapshot", view.clone());
                 }
-                let _ = app.emit_to("controls", "snapshot", view);
+                let _ = app.emit_to(crate::shape::LIST, "snapshot", view.clone());
+                let _ = app.emit_to(crate::shape::PLAYER, "snapshot", view);
             }
         });
         let running = started.recv().unwrap_or(false);
         Session {
+            role,
             tx: running.then_some(tx),
             libvlc,
             error: (!running).then(|| "ไม่พบ libVLC".to_string()),
@@ -221,6 +253,15 @@ impl Session {
         });
     }
 
+    /// Stops what is playing; the player stays ready for the next.
+    pub(crate) fn stop(&self) {
+        let role = self.role;
+        self.send(move |player, _| {
+            player.close();
+            write(&data_folder(), player, role);
+        });
+    }
+
     /// Records where the film is before the app goes away.
     pub fn close(&self) {
         let (done, finished) = mpsc::channel();
@@ -230,41 +271,48 @@ impl Session {
     }
 }
 
+/// A song goes to the music window and a film to the film window, wherever it was asked for.
 #[tauri::command]
-pub fn open_path(session: State<Session>, room: State<Room>, path: String) {
-    let path = PathBuf::from(path);
-    if room.allows(&path) && path.is_file() {
-        session.send(move |player, now| player.open(&path, now));
-    }
+pub async fn open_path(window: WebviewWindow, path: String) -> Result<(), String> {
+    let (app, from_film) = (window.app_handle().clone(), window.label() == "controls");
+    tauri::async_runtime::spawn_blocking(move || crate::windows::open(&app, path.into(), from_film))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn toggle(session: State<Session>) {
+pub fn toggle(window: WebviewWindow) {
+    let session = of(&window);
     session.send(|player, _| player.toggle());
 }
 
 #[tauri::command]
-pub fn seek_to(session: State<Session>, ms: i64) {
+pub fn seek_to(window: WebviewWindow, ms: i64) {
+    let session = of(&window);
     session.send(move |player, _| player.seek_to(ms));
 }
 
 #[tauri::command]
-pub fn seek_by(session: State<Session>, ms: i64) {
+pub fn seek_by(window: WebviewWindow, ms: i64) {
+    let session = of(&window);
     session.send(move |player, _| player.seek_by(ms));
 }
 
 #[tauri::command]
-pub fn set_volume(session: State<Session>, percent: i32) {
+pub fn set_volume(window: WebviewWindow, percent: i32) {
+    let session = of(&window);
     session.send(move |player, _| player.set_volume(percent));
 }
 
 #[tauri::command]
-pub fn toggle_mute(session: State<Session>) {
+pub fn toggle_mute(window: WebviewWindow) {
+    let session = of(&window);
     session.send(|player, _| player.toggle_mute());
 }
 
 #[tauri::command]
-pub fn set_rate(session: State<Session>, rate: f32) {
+pub fn set_rate(window: WebviewWindow, rate: f32) {
+    let session = of(&window);
     session.send(move |player, _| player.set_rate(rate));
 }
 
@@ -279,17 +327,20 @@ pub fn select_subtitle(session: State<Session>, id: i32) {
 }
 
 #[tauri::command]
-pub fn step(session: State<Session>, offset: i32) {
+pub fn step(window: WebviewWindow, offset: i32) {
+    let session = of(&window);
     session.send(move |player, now| player.step(offset, now));
 }
 
 #[tauri::command]
-pub fn jump(session: State<Session>, index: usize) {
+pub fn jump(window: WebviewWindow, index: usize) {
+    let session = of(&window);
     session.send(move |player, now| player.jump(index, now));
 }
 
 #[tauri::command]
-pub fn set_shuffle(session: State<Session>, on: bool) {
+pub fn set_shuffle(window: WebviewWindow, on: bool) {
+    let session = of(&window);
     session.send(move |player, _| {
         player.set_shuffle(on);
         let _ = store::save(&data_folder().join("player.json"), &player.prefs);
@@ -297,7 +348,8 @@ pub fn set_shuffle(session: State<Session>, on: bool) {
 }
 
 #[tauri::command]
-pub fn set_repeat(session: State<Session>, mode: String) {
+pub fn set_repeat(window: WebviewWindow, mode: String) {
+    let session = of(&window);
     session.send(move |player, _| {
         player.set_repeat(&mode);
         let _ = store::save(&data_folder().join("player.json"), &player.prefs);
@@ -324,21 +376,30 @@ pub async fn get_settings(session: State<'_, Session>) -> Result<Settings, Strin
 }
 
 #[tauri::command]
-pub fn set_settings(window: WebviewWindow, session: State<Session>, mut settings: Settings) {
+pub fn set_settings(window: WebviewWindow, session: State<Session>, music: State<Music>, mut settings: Settings) {
     settings.clamp();
     let (folder, video) = (session.libvlc.clone(), video_window(&window));
+    let for_songs = settings.clone();
     session.send(move |player, now| {
         settings.main_folder = player.settings.main_folder.clone();
         settings.folders = player.settings.folders.clone();
-        let before = player.settings.engine_options(player.prefs.hdr_to_sdr);
-        player.settings = settings;
-        let after = player.settings.engine_options(player.prefs.hdr_to_sdr);
-        if after != before {
-            renew(player, &folder, video, &after, now);
-        }
-        player.set_volume_limit();
+        apply(player, settings, &folder, video, now);
         let _ = store::save(&data_folder().join("settings.json"), &player.settings);
     });
+    let folder = music.0.libvlc.clone();
+    music.0.send(move |player, now| apply(player, for_songs, &folder, 0, now));
+    // the other window takes up the new language and steps
+    let _ = window.emit("settings-changed", ());
+}
+
+fn apply(player: &mut Player<VlcEngine>, settings: Settings, folder: &Path, video: isize, now: u64) {
+    let before = player.settings.engine_options(player.prefs.hdr_to_sdr);
+    player.settings = settings;
+    let after = player.settings.engine_options(player.prefs.hdr_to_sdr);
+    if after != before {
+        renew(player, folder, video, &after, now);
+    }
+    player.set_volume_limit();
 }
 
 fn video_window(window: &WebviewWindow) -> isize {
@@ -414,16 +475,17 @@ pub fn toggle_fullscreen(window: WebviewWindow) {
 
 #[tauri::command]
 pub fn drag_window(window: WebviewWindow) {
-    if let Some(main) = window.get_webview_window("main") {
-        if !main.is_fullscreen().unwrap_or(false) {
-            let _ = main.start_dragging();
-        }
+    // the controls lie over the film's window: that is the one to move
+    let moved = if window.label() == "controls" { window.get_webview_window("main") } else { Some(window) };
+    if let Some(moved) = moved.filter(|w| !w.is_fullscreen().unwrap_or(false)) {
+        let _ = moved.start_dragging();
     }
 }
 
 #[tauri::command]
 pub fn startup_file() -> Option<String> {
-    std::env::args().nth(1)
+    // a song has already gone to the music window
+    std::env::args().nth(1).filter(|path| !playlist::is_audio(Path::new(path)))
 }
 
 #[tauri::command]
@@ -432,16 +494,15 @@ pub fn startup_error(session: State<Session>) -> Option<String> {
 }
 
 #[tauri::command]
-pub fn close_player(session: State<Session>) {
-    session.send(|player, _| {
-        player.close();
-        write(&data_folder(), player);
-    });
+pub fn close_player(window: WebviewWindow) {
+    let session = of(&window);
+    session.stop();
 }
 
 /// The songs of the queue, so that one of them can be put in a playlist.
 #[tauri::command]
-pub fn queue_paths(session: State<Session>) -> Vec<PathBuf> {
+pub fn queue_paths(window: WebviewWindow) -> Vec<PathBuf> {
+    let session = of(&window);
     session.files.lock().map(|f| f.clone()).unwrap_or_default()
 }
 
@@ -452,9 +513,9 @@ pub async fn song_lengths(session: State<'_, Session>, room: State<'_, Room>, pa
     session.read_lengths(paths.collect()).await
 }
 
-/// Lengths of the files in the playlist.
+/// Lengths of the files in the playlist. The film's player keeps them all, so that one file is written by one hand.
 #[tauri::command]
-pub async fn durations(session: State<'_, Session>) -> Result<Vec<Option<i64>>, String> {
-    let files = session.files.lock().map(|f| f.clone()).unwrap_or_default();
-    session.read_lengths(files).await
+pub async fn durations(window: WebviewWindow) -> Result<Vec<Option<i64>>, String> {
+    let files = of(&window).files.lock().map(|f| f.clone()).unwrap_or_default();
+    window.state::<Session>().read_lengths(files).await
 }

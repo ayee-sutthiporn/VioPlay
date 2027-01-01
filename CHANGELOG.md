@@ -2,6 +2,31 @@
 
 แต่ละหัวข้อคือข้อความที่ผู้ใช้เห็นตอนแอปแจ้งว่ามีรุ่นใหม่ เขียนหัวข้อของรุ่นนั้นก่อนรัน `scripts\release.ps1` โดยแยก `### th` `### en` `### zh` แอปจะแสดงภาษาที่ผู้ใช้เลือก
 
+## 0.11.0
+### th
+- หนังกับเพลงอยู่คนละหน้าต่าง เปิดเพลงระหว่างดูหนังได้ เล่นพร้อมกันได้ ระดับเสียงแยกกัน ปิดบานไหนอีกบานยังอยู่
+- ปุ่มย่อของหน้าต่างเพลงย่อเป็นมินิเพลเยอร์ และปักหมุดให้อยู่บนหน้าต่างอื่นได้
+- รายการเพลงแสดงปกและคลื่นเพลงของแต่ละเพลง
+- เพลย์ลิสต์เรียงตามชื่อ ลากสลับลำดับได้ หรือคลิกขวาเรียงตามชื่อใหม่
+- ปุ่มเปิดไฟล์และตั้งค่าย้ายไปอยู่ใต้รายการเพลง ปุ่มระดับเสียงอยู่มุมซ้ายบน
+- หน้าต่างเพลงไม่ขยายเต็มจอแล้ว และคลื่นเพลงของเพลงที่บันทึกมาดังไม่เป็นแท่งเท่ากันหมด
+
+### en
+- Films and music now have windows of their own: play a song while a film runs, each with its own volume, and closing one leaves the other
+- Minimising the music window turns it into the mini player, which can be pinned above other windows
+- The song list shows each song's cover and waveform
+- Playlists are in name order; drag songs to reorder them, or right-click to sort by name again
+- The open and settings buttons moved under the song list, and the volume button to the top left
+- The music window no longer maximises, and loud recordings no longer draw a flat waveform
+
+### zh
+- 影片和音乐现在各有独立窗口：看片时也能播放歌曲，两者同时播放、音量分开，关闭其中一个不影响另一个
+- 最小化音乐窗口会变成迷你播放器，可固定在其他窗口之上
+- 歌曲列表显示每首歌的封面和波形
+- 播放列表按名称排序；可拖动调整顺序，或右键重新按名称排序
+- 打开文件和设置按钮移到歌曲列表下方，音量按钮移到左上角
+- 音乐窗口不再最大化；音量很大的录音波形不再是一条平线
+
 ## 0.10.0
 ### th
 - หน้าเพลงดีไซน์ใหม่ สีเปลี่ยนตามปกของแต่ละเพลง ปกใหญ่ และรายการเพลงแสดงชื่อศิลปิน

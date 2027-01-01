@@ -2,7 +2,7 @@
 
 use crate::{
     secret::Room,
-    session::{data_folder, Session},
+    session::{data_folder, Music, Session},
 };
 use serde::Serialize;
 use std::{
@@ -25,7 +25,9 @@ fn file() -> PathBuf {
 
 impl Lists {
     pub fn load() -> Lists {
-        Lists { kept: Mutex::new(store::load(&file())), artists: Mutex::default() }
+        let mut kept: Playlists = store::load(&file());
+        kept.tidy();
+        Lists { kept: Mutex::new(kept), artists: Mutex::default() }
     }
 
     fn lock(&self) -> MutexGuard<'_, Playlists> {
@@ -64,7 +66,7 @@ fn follow(app: &AppHandle, name: &str) {
     let Some(songs) = app.state::<Lists>().lock().get(name).map(|l| l.songs.clone()) else { return };
     let files = playable(&app.state::<Room>(), &songs);
     let name = name.to_string();
-    app.state::<Session>().send(move |player, now| player.requeue(&name, files, now));
+    app.state::<Music>().0.send(move |player, now| player.requeue(&name, files, now));
 }
 
 #[derive(Serialize)]
@@ -94,7 +96,7 @@ pub fn playlist_create(app: AppHandle, name: String) -> Result<String, String> {
 pub fn playlist_rename(app: AppHandle, old: String, new: String) -> Result<String, String> {
     let new = change(&app, |all| all.rename(&old, &new))??;
     let renamed = new.clone();
-    app.state::<Session>().send(move |player, _| player.relist(&old, &renamed));
+    app.state::<Music>().0.send(move |player, _| player.relist(&old, &renamed));
     Ok(new)
 }
 
@@ -117,6 +119,20 @@ pub fn playlist_remove(app: AppHandle, name: String, path: PathBuf) -> Result<()
     Ok(())
 }
 
+#[tauri::command]
+pub fn playlist_move(app: AppHandle, name: String, path: PathBuf, to: usize) -> Result<(), String> {
+    change(&app, |all| all.move_song(&name, &path, to))?;
+    follow(&app, &name);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn playlist_sort(app: AppHandle, name: String) -> Result<(), String> {
+    change(&app, |all| all.sort(&name))?;
+    follow(&app, &name);
+    Ok(())
+}
+
 fn play(session: &Session, room: &Room, lists: &Lists, name: String, song: PathBuf) -> Result<(), String> {
     if !(room.allows(&song) && song.is_file()) {
         return Err("ไม่พบไฟล์".into());
@@ -134,16 +150,28 @@ fn play(session: &Session, room: &Room, lists: &Lists, name: String, song: PathB
 
 #[tauri::command]
 pub fn play_playlist(
-    session: State<Session>, room: State<Room>, lists: State<Lists>, name: String, path: PathBuf,
+    music: State<Music>, room: State<Room>, lists: State<Lists>, name: String, path: PathBuf,
 ) -> Result<(), String> {
-    play(&session, &room, &lists, name, path)
+    play(&music.0, &room, &lists, name, path)
 }
 
-/// Goes on with the music of last time. False when there is none, so that a file has to be chosen.
+/// Opens the music window on what is playing, or else goes on with the music of last time. False when there is none, so
+/// that a file has to be chosen.
 #[tauri::command]
-pub fn music_resume(session: State<Session>, room: State<Room>, lists: State<Lists>) -> bool {
-    let found = lists.lock().resume(|s| playlist::is_audio(s) && s.is_file() && room.allows(s));
-    found.is_some_and(|(name, song)| play(&session, &room, &lists, name, song).is_ok())
+pub async fn music_resume(app: AppHandle) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (music, room, lists) = (app.state::<Music>(), app.state::<Room>(), app.state::<Lists>());
+        if music.0.ask(|player| player.current().is_some()) != Some(true) {
+            let found = lists.lock().resume(|s| playlist::is_audio(s) && s.is_file() && room.allows(s));
+            if !found.is_some_and(|(name, song)| play(&music.0, &room, &lists, name, song).is_ok()) {
+                return false;
+            }
+        }
+        crate::windows::show_music(&app);
+        true
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// The artist written in each file, for the second line of the song list.

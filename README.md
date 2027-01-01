@@ -31,10 +31,11 @@ A video player and film library for Windows, built with Rust, Tauri 2, Svelte 5 
 
 ### Music
 
-- Opening `mp3`, `flac`, `m4a`, `aac`, `wav`, `ogg`, `opus` or `wma` turns the window into a tall music player in the colours of the cover: cover, title, artist and album from the file (or `cover` / `folder` picture beside it), waves that move with the sound, and the songs of the folder
+- Opening `mp3`, `flac`, `m4a`, `aac`, `wav`, `ogg`, `opus` or `wma` opens a tall music window of its own, so that a film can go on beside it, each with its own volume. It takes the colours of the cover: cover, title, artist and album from the file (or `cover` / `folder` picture beside it), waves that move with the sound, and the songs of the folder
 - Wave styles: bars, mirrored bars, a wave line, a circle around the cover, the waveform of the whole track (click to jump), or none; six colours. Right-click to choose
 - Playlists you make and name: add songs from the right-click menu, the add button or by dropping files; a Music button on the main page goes on with the last one
-- A mini player that stays over other windows, as a small bar or a round bubble
+- Minimising it gives a mini player, as a small bar or a round bubble, that can be pinned over other windows
+- Each song in the list shows its cover and waveform; playlists are in name order and can be rearranged by dragging
 - Songs follow one another, with shuffle and repeat (all or one); the size you give the window is remembered
 - Drag the heading of the song list to pull it into a window of its own: it snaps to the left or right of the player and moves and minimises with it; drop it on the foot of the player (or double-click the heading) to put it back
 - The waves are worked out by ffmpeg on your machine; nothing about your music is sent anywhere

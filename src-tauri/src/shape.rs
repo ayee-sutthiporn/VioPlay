@@ -1,5 +1,5 @@
-//! The shapes of the app's windows while a song plays: the tall player, and the song list when it is pulled out into a
-//! window of its own. That window belongs to the player, so Windows minimises and closes it with it; here it is kept
+//! The windows of the songs: the tall music player, and the song list when it is pulled out into a window of its own.
+//! That window belongs to the player, so Windows minimises and closes it with it; here it is kept
 //! against the player's side, and dragged. No lock is held while a window is being changed: changing one raises events
 //! on the windows' thread, which may want the same lock.
 
@@ -27,10 +27,9 @@ use windows_sys::Win32::UI::{
     WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON},
 };
 
-const LIST: &str = "songs";
+pub const PLAYER: &str = "music";
+pub const LIST: &str = "songs";
 const SMALLEST: (f64, f64) = (360.0, 660.0);
-/// The smallest of the video window, as in tauri.conf.json.
-const SMALLEST_VIDEO: (f64, f64) = (640.0, 360.0);
 /// How near an edge has to come to snap, in logical pixels.
 const NEAR: f64 = 28.0;
 
@@ -49,23 +48,17 @@ struct Kept {
     list_height: f64,
     /// The player without the list.
     head: f64,
+    /// Where the player was left, in screen pixels.
+    at: Option<(i32, i32)>,
 }
 
 impl Default for Kept {
     fn default() -> Self {
-        Kept { width: 420.0, height: 860.0, side: Side::Inside, list_x: 0, list_y: 0, list_width: 420.0, list_height: 560.0, head: 330.0 }
+        Kept { width: 420.0, height: 860.0, side: Side::Inside, list_x: 0, list_y: 0, list_width: 420.0, list_height: 560.0, head: 330.0, at: None }
     }
 }
 
-/// What the window was before it took the shape of a music player.
-#[derive(Clone, Copy)]
-struct Before {
-    size: PhysicalSize<u32>,
-    maximized: bool,
-}
-
 pub struct Shape {
-    before: Mutex<Option<Before>>,
     kept: Mutex<Kept>,
     dragging: AtomicBool,
 }
@@ -80,15 +73,11 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Shape {
     pub fn load() -> Shape {
-        Shape { before: Mutex::new(None), kept: Mutex::new(store::load(&file())), dragging: AtomicBool::new(false) }
+        Shape { kept: Mutex::new(store::load(&file())), dragging: AtomicBool::new(false) }
     }
 
     fn kept(&self) -> Kept {
         *lock(&self.kept)
-    }
-
-    fn music(&self) -> bool {
-        lock(&self.before).is_some()
     }
 
     fn change(&self, change: impl FnOnce(&mut Kept)) {
@@ -99,7 +88,11 @@ impl Shape {
 }
 
 fn player(app: &AppHandle) -> Option<WebviewWindow> {
-    app.get_webview_window("main")
+    app.get_webview_window(PLAYER)
+}
+
+fn up(app: &AppHandle) -> bool {
+    player(app).is_some_and(|w| w.is_visible().unwrap_or(false))
 }
 
 fn list(app: &AppHandle) -> Option<WebviewWindow> {
@@ -130,7 +123,8 @@ fn put(window: &WebviewWindow, at: Rect) {
 fn remember(app: &AppHandle) {
     let shape = app.state::<Shape>();
     let apart = shape.kept().side.apart();
-    if let Some(main) = player(app).filter(|w| !w.is_maximized().unwrap_or(true) && !w.is_minimized().unwrap_or(true)) {
+    let seen = player(app).filter(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(true));
+    if let Some(main) = seen {
         if let Ok(size) = main.inner_size() {
             let size = size.to_logical::<f64>(scale(&main));
             shape.change(|k| {
@@ -170,10 +164,11 @@ fn tall(main: &WebviewWindow, kept: Kept) {
     let _ = main.set_max_size(None::<LogicalSize<f64>>);
     let lowest = if apart { kept.head } else { SMALLEST.1 };
     let _ = main.set_min_size(Some(LogicalSize::new(SMALLEST.0, lowest)));
-    if apart && main.is_maximized().unwrap_or(false) {
+    if main.is_maximized().unwrap_or(false) {
         let _ = main.unmaximize();
     }
-    let _ = main.set_maximizable(!apart);
+    // the music player is a small window: it is never blown up to the whole screen
+    let _ = main.set_maximizable(false);
     let height = if apart { kept.head } else { kept.height.max(SMALLEST.1) };
     place(main, LogicalSize::new(kept.width.max(SMALLEST.0), height).to_physical(scale));
     if apart {
@@ -182,7 +177,60 @@ fn tall(main: &WebviewWindow, kept: Kept) {
 }
 
 fn tell(app: &AppHandle, apart: bool) {
-    let _ = app.emit_to("controls", "songs-apart", apart);
+    let _ = app.emit_to(PLAYER, "songs-apart", apart);
+}
+
+/// The music player's window, made the first time it is wanted. Not to be called on the windows' own thread.
+fn build(app: &AppHandle) -> Option<WebviewWindow> {
+    let window = WebviewWindowBuilder::new(app, PLAYER, WebviewUrl::App("index.html".into()))
+        .title("VioPlay")
+        .decorations(false)
+        .maximizable(false)
+        .center()
+        .visible(false)
+        .build()
+        .ok()?;
+    let handle = app.clone();
+    window.on_window_event(move |event| match event {
+        WindowEvent::Moved(_) => {
+            follow(&handle);
+            // minimised, Windows parks it far off the screen: that is not a place to remember
+            let at = player(&handle).filter(|_| up(&handle)).and_then(|w| w.outer_position().ok());
+            if let Some(at) = at.filter(|at| at.x > -30_000) {
+                handle.state::<Shape>().change(|k| k.at = Some((at.x, at.y)));
+            }
+        }
+        WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => follow(&handle),
+        WindowEvent::CloseRequested { api, .. } => {
+            api.prevent_close();
+            crate::windows::close_music(&handle);
+        }
+        _ => {}
+    });
+    Some(window)
+}
+
+/// Brings the music player up, with its list where it was left. Not to be called on the windows' own thread.
+pub fn open(app: &AppHandle) {
+    let window = match player(app) {
+        Some(window) => window,
+        None => {
+            let Some(window) = build(app) else { return };
+            let kept = app.state::<Shape>().kept();
+            if let Some((x, y)) = kept.at {
+                let _ = window.set_position(PhysicalPosition::new(x, y));
+            }
+            tall(&window, kept);
+            window
+        }
+    };
+    if !window.is_visible().unwrap_or(false) {
+        tall(&window, app.state::<Shape>().kept());
+        let _ = window.show();
+    }
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+    show(app);
 }
 
 /// The list's window, made the first time it is wanted. Not to be called on the windows' own thread: it would wait for itself.
@@ -219,7 +267,7 @@ fn window(app: &AppHandle) -> Option<WebviewWindow> {
 pub fn show(app: &AppHandle) {
     let shape = app.state::<Shape>();
     let kept = shape.kept();
-    if !kept.side.apart() || !shape.music() {
+    if !kept.side.apart() || !up(app) {
         return;
     }
     let (Some(window), Some(main)) = (window(app), player(app)) else { return };
@@ -258,8 +306,7 @@ pub fn follow(app: &AppHandle) {
     let Some(shape) = app.try_state::<Shape>() else { return };
     let side = shape.kept().side;
     let Some(main) = player(app) else { return };
-    // without its list the player is only as high as its top: maximised it would be out of shape
-    if side.apart() && shape.music() && main.is_maximized().unwrap_or(false) {
+    if main.is_maximized().unwrap_or(false) {
         let _ = main.unmaximize();
     }
     let Some(window) = list(app) else { return };
@@ -281,7 +328,7 @@ fn merge(app: &AppHandle) {
     if let Some(window) = list(app) {
         let _ = window.hide();
     }
-    if let (true, Some(main)) = (shape.music(), player(app)) {
+    if let Some(main) = player(app) {
         tall(&main, shape.kept());
     }
     tell(app, false);
@@ -290,7 +337,7 @@ fn merge(app: &AppHandle) {
 /// The list leaves the player, keeping the size it had; the caller says where it goes.
 fn part(app: &AppHandle, side: Side) -> Option<WebviewWindow> {
     let shape = app.state::<Shape>();
-    if !shape.music() {
+    if !up(app) {
         return None;
     }
     let window = window(app)?;
@@ -356,48 +403,10 @@ fn carry(app: &AppHandle) {
     }
 }
 
-/// The app is closing while the music player is up.
+/// The music player is about to go.
 pub fn closing(app: &AppHandle) {
-    if app.try_state::<Shape>().is_some_and(|s| s.music()) {
+    if app.try_state::<Shape>().is_some() {
         remember(app);
-    }
-}
-
-#[tauri::command]
-pub fn set_music_window(app: AppHandle, shape: State<Shape>, on: bool) {
-    let Some(main) = player(&app) else { return };
-    let before = *lock(&shape.before);
-    match (on, before) {
-        (true, None) => {
-            let _ = main.set_fullscreen(false);
-            let maximized = main.is_maximized().unwrap_or(false);
-            if maximized {
-                let _ = main.unmaximize();
-            }
-            let Ok(size) = main.inner_size() else { return };
-            *lock(&shape.before) = Some(Before { size, maximized });
-            tall(&main, shape.kept());
-            // the list's window may have to be made, which this thread cannot wait for
-            tauri::async_runtime::spawn_blocking(move || show(&app));
-        }
-        (false, Some(was)) => {
-            remember(&app);
-            *lock(&shape.before) = None;
-            if let Some(window) = list(&app) {
-                let _ = window.hide();
-            }
-            if main.is_maximized().unwrap_or(false) {
-                let _ = main.unmaximize();
-            }
-            let _ = main.set_max_size(None::<LogicalSize<f64>>);
-            let _ = main.set_maximizable(true);
-            let _ = main.set_min_size(Some(LogicalSize::new(SMALLEST_VIDEO.0, SMALLEST_VIDEO.1)));
-            place(&main, was.size);
-            if was.maximized {
-                let _ = main.maximize();
-            }
-        }
-        _ => {}
     }
 }
 
@@ -443,7 +452,7 @@ pub fn fit_player(app: AppHandle, shape: State<Shape>, height: f64) {
     }
     shape.change(|k| k.head = height.clamp(200.0, 700.0));
     let kept = shape.kept();
-    if let (true, true, Some(main)) = (shape.music(), kept.side.apart(), player(&app)) {
+    if let (true, Some(main)) = (kept.side.apart(), player(&app)) {
         tall(&main, kept);
     }
 }

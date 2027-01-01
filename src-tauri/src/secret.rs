@@ -86,15 +86,18 @@ pub async fn secret_unlock(room: State<'_, Room>, password: String) -> Result<bo
 pub async fn secret_lock(
     room: State<'_, Room>,
     session: State<'_, Session>,
+    music: State<'_, crate::session::Music>,
     jobs: State<'_, crate::subtitles::Jobs>,
 ) -> Result<(), String> {
     room.0.store(false, Ordering::SeqCst);
     jobs.stop_secret();
-    session.ask(|player| {
-        if player.current().is_some_and(secret::is_secret) {
-            player.close();
-        }
-    });
+    for player in [session.inner(), &music.0] {
+        player.ask(|player| {
+            if player.current().is_some_and(secret::is_secret) {
+                player.close();
+            }
+        });
+    }
     secret::shut_room();
     Ok(())
 }

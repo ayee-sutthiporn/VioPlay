@@ -63,7 +63,7 @@ pub struct Picture {
     pub bars: Vec<u8>,
     /// `WAVE` bytes for each moment: the shape of the sound, 128 in the middle.
     pub wave: Vec<u8>,
-    /// `PEAKS` bytes for the whole track, 255 its loudest.
+    /// `PEAKS` bytes for the whole track, how loud each stretch is: 255 the loudest stretch.
     pub peaks: Vec<u8>,
 }
 
@@ -73,7 +73,57 @@ pub struct Analyzer {
     pending: Vec<f32>,
     bars: Vec<u8>,
     wave: Vec<u8>,
+    /// The mean square of each moment.
     loud: Vec<f32>,
+}
+
+/// How loud each of `points` stretches of a track is, given the mean square of its moments. It is the average that is
+/// taken, not the highest sample: loud records touch full scale all the way through and would come out as a flat block.
+/// The result is squared once more against the loudest stretch, so that a quiet verse stands out from a chorus.
+fn outline(energy: &[f32], points: usize) -> Vec<u8> {
+    let moments = energy.len();
+    if moments == 0 {
+        return Vec::new();
+    }
+    let mean: Vec<f32> = (0..points)
+        .map(|i| {
+            let from = i * moments / points;
+            let to = ((i + 1) * moments / points).max(from + 1);
+            energy[from..to].iter().sum::<f32>() / (to - from) as f32
+        })
+        .collect();
+    let top = mean.iter().copied().fold(1e-8, f32::max);
+    // mean squares are already the square of the loudness
+    mean.iter().map(|m| (m / top * 255.0).round() as u8).collect()
+}
+
+fn mean_square(sound: impl ExactSizeIterator<Item = f32>) -> f32 {
+    let count = sound.len().max(1);
+    sound.map(|s| s * s).sum::<f32>() / count as f32
+}
+
+/// The points of the small outline in a row of the song list.
+pub const ROW: usize = 80;
+/// The rate the sound for a row's outline is read at: loudness needs no more.
+pub const ROW_RATE: u32 = 4_000;
+
+/// The outline of a track for its row, without the work of the moving waves.
+#[derive(Default)]
+pub struct Outline {
+    energy: Vec<f32>,
+}
+
+impl Outline {
+    /// A tenth of a second or less at a time.
+    pub fn feed(&mut self, samples: &[i16]) {
+        for piece in samples.chunks(ROW_RATE as usize / 10) {
+            self.energy.push(mean_square(piece.iter().map(|&s| s as f32 / 32768.0)));
+        }
+    }
+
+    pub fn finish(self) -> Vec<u8> {
+        outline(&self.energy, ROW)
+    }
 }
 
 impl Analyzer {
@@ -94,23 +144,14 @@ impl Analyzer {
         for i in 0..left {
             self.picture(i * HOP);
         }
-        let top = self.loud.iter().copied().fold(1e-4, f32::max);
-        let moments = self.loud.len();
-        let peaks = (0..if moments == 0 { 0 } else { PEAKS })
-            .map(|i| {
-                let from = i * moments / PEAKS;
-                let to = ((i + 1) * moments / PEAKS).max(from + 1);
-                let peak = self.loud[from..to].iter().copied().fold(0.0, f32::max);
-                (peak / top * 255.0).round() as u8
-            })
-            .collect();
+        let peaks = outline(&self.loud, PEAKS);
         Picture { bars: self.bars, wave: self.wave, peaks }
     }
 
     /// The loudness and the shape of the moment starting at `from`.
     fn shape(&mut self, from: usize) {
         let sound = &self.pending[from..from + WINDOW];
-        self.loud.push(sound[..HOP].iter().fold(0.0, |peak, s| peak.max(s.abs())));
+        self.loud.push(mean_square(sound[..HOP].iter().copied()));
         // begun where the wave crosses upwards, a steady tone stands still instead of sliding about
         let span = WAVE * STEP;
         let start = (1..WINDOW - span).find(|&i| sound[i - 1] < 0.0 && sound[i] >= 0.0).unwrap_or(0);
@@ -222,9 +263,28 @@ mod tests {
         let peaks = picture_of(&samples).peaks;
         assert_eq!(peaks.len(), PEAKS);
         // measured against the loudest moment, so that a quiet track is still seen
-        assert!(peaks[PEAKS - 10] > 250 && (50..80).contains(&peaks[10]), "{} {}", peaks[10], peaks[PEAKS - 10]);
+        // a quarter as loud is a sixteenth as tall
+        assert!(peaks[PEAKS - 10] > 250 && (12..20).contains(&peaks[10]), "{} {}", peaks[10], peaks[PEAKS - 10]);
         assert_eq!(picture_of(&tone(440.0, 0.1, 0.5)).peaks.len(), PEAKS);
         assert!(picture_of(&[]).peaks.is_empty());
+    }
+
+    #[test]
+    fn a_loud_record_that_clips_everywhere_still_has_a_shape() {
+        // both halves reach full scale, one only now and then
+        let mut samples = tone(440.0, 3.0, 0.5);
+        for sample in samples.iter_mut().step_by(500) {
+            *sample = i16::MAX;
+        }
+        samples.extend(tone(440.0, 3.0, 1.0));
+        let peaks = picture_of(&samples).peaks;
+        assert!(peaks[10] < 100 && peaks[PEAKS - 10] > 250, "{} {}", peaks[10], peaks[PEAKS - 10]);
+        let mut row = Outline::default();
+        row.feed(&samples);
+        let row = row.finish();
+        assert_eq!(row.len(), ROW);
+        assert!(row[5] < 100 && row[ROW - 5] > 250, "{row:?}");
+        assert!(Outline::default().finish().is_empty());
     }
 
     fn loudest(frame: &[u8]) -> usize {

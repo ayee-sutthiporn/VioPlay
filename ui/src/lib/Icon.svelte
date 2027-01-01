@@ -32,7 +32,11 @@
   import close from "@phosphor-icons/core/regular/x.svg?raw";
   import mini from "@phosphor-icons/core/fill/picture-in-picture-fill.svg?raw";
 
+  import pin from "@phosphor-icons/core/fill/push-pin-fill.svg?raw";
+  import unpin from "@phosphor-icons/core/fill/push-pin-slash-fill.svg?raw";
+
   const icons = {
+    pin, unpin,
     swap, close, mini,
     menu, search, shuffle, repeat, "repeat-once": repeatOnce, notes,
     backward, forward, play, pause, speaker, "speaker-off": speakerOff, folder, "folder-open": folderOpen, list, settings,

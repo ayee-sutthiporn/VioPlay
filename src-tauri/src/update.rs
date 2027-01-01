@@ -1,6 +1,6 @@
 //! New versions come from the releases repository. Only an installer signed with the owner's key is ever run.
 
-use crate::{session::Session, subtitles::Jobs};
+use crate::{session::{Music, Session}, subtitles::Jobs};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::{Update, UpdaterExt};
@@ -13,6 +13,7 @@ async fn find(app: &AppHandle) -> Result<Option<Update>, String> {
         .on_before_exit(move || {
             handle.state::<Jobs>().stop(None);
             handle.state::<Session>().close();
+            handle.state::<Music>().0.close();
             handle.cleanup_before_exit();
         })
         .build()
