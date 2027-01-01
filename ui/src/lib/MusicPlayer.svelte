@@ -29,6 +29,10 @@
   });
   let loud = $state(false); // the volume slider is out
   let apart = $state(false);
+  let wide = $state(false); // the list beside the song instead of under it
+  let left = $state(false); // and on its left
+  type Layout = { apart: boolean; wide: boolean; left: boolean };
+  const lay = (found: Layout) => ({ apart, wide, left } = found);
   let headHeight = $state(0);
   let dragged = $state<number | null>(null);
   const position = $derived(dragged ?? view.time_ms);
@@ -68,13 +72,13 @@
     return () => window.removeEventListener("keydown", key, true);
   });
   onMount(() => {
-    const stop = hear<boolean>("songs-apart", (found) => (apart = found));
-    send("songs_apart").then((found) => (apart = found as boolean));
+    const stop = hear<Layout>("player-layout", lay);
+    send("player_layout").then((found) => lay(found as Layout));
     return () => stop.then((off) => off());
   });
   // the window is as high as this when the list is not in it (title bar and a little room below included)
   $effect(() => {
-    if (headHeight) send("fit_player", { height: 32 + headHeight + 10 });
+    if (headHeight && !wide) send("fit_player", { height: 32 + headHeight + 10 });
   });
 
   /** Only the whole track's outline answers a click: it moves through the song. Styles are chosen from the right-click menu. */
@@ -85,13 +89,15 @@
   const repeats = { off: ["all", "เล่นซ้ำ: ปิด"], all: ["one", "เล่นซ้ำ: ทั้งหมด"], one: ["off", "เล่นซ้ำ: เพลงเดียว"] } as const;
 </script>
 
-<div class="music" style:--a={tint[0]} style:--b={tint[1]} style:--c={tint[2]}>
+<div class={["music", { wide, flip: left }]} style:--a={tint[0]} style:--b={tint[1]} style:--c={tint[2]}>
   <div class="glow"></div>
   <div class="head" bind:offsetHeight={headHeight}>
   <div class="top">
     <!-- the volume keeps out of the way, so that it is not taken for the song's own bar -->
     <button class={{ open: loud }} title={`${t("ระดับเสียง")} ${view.volume}`} aria-label={t("ระดับเสียง")} aria-expanded={loud}
             onclick={(e) => { loud = !loud; release(e); }}><Icon name={view.muted ? "speaker-off" : "speaker"} /></button>
+    <button class="turn" title={t(wide ? "แบบแนวตั้ง" : "แบบแนวนอน")} aria-label={t(wide ? "แบบแนวตั้ง" : "แบบแนวนอน")}
+            onclick={(e) => { send("set_player_wide", { on: !wide }); release(e); }}><Icon name={wide ? "rows" : "columns"} /></button>
   </div>
 
   {#snippet waveform()}
@@ -159,7 +165,7 @@
 
   </div>
 
-  {#if !apart}<div class="panel-list"><SongList {view} {apart} {onOpen} {onSettings} /></div>{/if}
+  {#if !apart}<div class="panel-list"><SongList {view} {apart} {wide} {onOpen} {onSettings} /></div>{/if}
 </div>
 
 {#if choosing}
@@ -208,5 +214,14 @@
   input::-webkit-slider-runnable-track { height: 5px; border-radius: 3px;
     background: linear-gradient(90deg, var(--a), var(--b)) 0 / var(--fill) 100% no-repeat, rgba(255, 255, 255, 0.18); }
   input::-webkit-slider-thumb { appearance: none; width: 13px; height: 13px; margin-top: -4px; border-radius: 50%; background: #fff; }
-  .panel-list { position: relative; display: flex; flex: 1; min-height: 0; flex-direction: column; border-radius: 22px 22px 0 0; background: rgba(12, 10, 21, 0.86); }
+  .top .turn { margin-left: auto; }
+  /* across: the song on the left, the lists taking the rest */
+  .wide { flex-direction: row; }
+  .wide.flip { flex-direction: row-reverse; }
+  .wide .glow { bottom: 0; height: auto; }
+  .wide .head { justify-content: center; align-self: stretch; width: clamp(340px, 40%, 440px); }
+  .wide .cover { width: clamp(130px, calc(100vh - 350px), 220px); height: auto; aspect-ratio: 1; }
+  .wide .round .cover { width: 112px; }
+  .wide .panel-list { border-radius: 0; }
+  .panel-list { position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; flex-direction: column; border-radius: 22px 22px 0 0; background: rgba(12, 10, 21, 0.86); }
 </style>

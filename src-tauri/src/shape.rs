@@ -1,5 +1,5 @@
 //! The windows of the songs: the tall music player, and the song list when it is pulled out into a window of its own.
-//! That window belongs to the player, so Windows minimises and closes it with it; here it is kept
+//! A list put at the player's side is no window: the player lays itself out across, with the list in it. That window belongs to the player, so Windows minimises and closes it with it; here it is kept
 //! against the player's side, and dragged. No lock is held while a window is being changed: changing one raises events
 //! on the windows' thread, which may want the same lock.
 
@@ -30,6 +30,8 @@ use windows_sys::Win32::UI::{
 pub const PLAYER: &str = "music";
 pub const LIST: &str = "songs";
 const SMALLEST: (f64, f64) = (360.0, 660.0);
+/// The smallest of the player laid out across, with the list beside the song.
+const SMALLEST_WIDE: (f64, f64) = (760.0, 500.0);
 /// How near an edge has to come to snap, in logical pixels.
 const NEAR: f64 = 28.0;
 
@@ -50,11 +52,24 @@ struct Kept {
     head: f64,
     /// Where the player was left, in screen pixels.
     at: Option<(i32, i32)>,
+    /// Laid out across instead of down, with a size of its own.
+    wide: bool,
+    wide_width: f64,
+    wide_height: f64,
+    /// Across, the list is on the left of the song.
+    list_left: bool,
+}
+
+impl Kept {
+    /// Across, the list is always inside; where it was pulled out to is kept for the tall player.
+    fn apart(&self) -> bool {
+        !self.wide && self.side.apart()
+    }
 }
 
 impl Default for Kept {
     fn default() -> Self {
-        Kept { width: 420.0, height: 860.0, side: Side::Inside, list_x: 0, list_y: 0, list_width: 420.0, list_height: 560.0, head: 330.0, at: None }
+        Kept { width: 420.0, height: 860.0, side: Side::Inside, list_x: 0, list_y: 0, list_width: 420.0, list_height: 560.0, head: 330.0, at: None, wide: false, wide_width: 920.0, wide_height: 540.0, list_left: false }
     }
 }
 
@@ -73,7 +88,12 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Shape {
     pub fn load() -> Shape {
-        Shape { kept: Mutex::new(store::load(&file())), dragging: AtomicBool::new(false) }
+        let mut kept: Kept = store::load(&file());
+        // before 0.12 a list at the side was a window stuck to the player
+        if matches!(kept.side, Side::Left | Side::Right) {
+            (kept.wide, kept.list_left, kept.side) = (true, kept.side == Side::Left, Side::Inside);
+        }
+        Shape { kept: Mutex::new(kept), dragging: AtomicBool::new(false) }
     }
 
     fn kept(&self) -> Kept {
@@ -122,12 +142,17 @@ fn put(window: &WebviewWindow, at: Rect) {
 /// Writes down the size of the player, and of the list, as the viewer left them.
 fn remember(app: &AppHandle) {
     let shape = app.state::<Shape>();
-    let apart = shape.kept().side.apart();
+    let Kept { wide, .. } = shape.kept();
+    let apart = shape.kept().apart();
     let seen = player(app).filter(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(true));
     if let Some(main) = seen {
         if let Ok(size) = main.inner_size() {
             let size = size.to_logical::<f64>(scale(&main));
             shape.change(|k| {
+                if wide {
+                    (k.wide_width, k.wide_height) = (size.width, size.height);
+                    return;
+                }
                 k.width = size.width;
                 if !apart {
                     k.height = size.height;
@@ -160,24 +185,42 @@ fn place(main: &WebviewWindow, mut size: PhysicalSize<u32>) {
 /// With the list inside it the player is tall and free to resize; without, it is as high as what is left.
 fn tall(main: &WebviewWindow, kept: Kept) {
     let scale = scale(main);
-    let apart = kept.side.apart();
+    let apart = kept.apart();
     let _ = main.set_max_size(None::<LogicalSize<f64>>);
     let lowest = if apart { kept.head } else { SMALLEST.1 };
-    let _ = main.set_min_size(Some(LogicalSize::new(SMALLEST.0, lowest)));
+    let smallest = if kept.wide { SMALLEST_WIDE } else { (SMALLEST.0, lowest) };
+    let _ = main.set_min_size(Some(LogicalSize::new(smallest.0, smallest.1)));
     if main.is_maximized().unwrap_or(false) {
         let _ = main.unmaximize();
     }
     // the music player is a small window: it is never blown up to the whole screen
     let _ = main.set_maximizable(false);
     let height = if apart { kept.head } else { kept.height.max(SMALLEST.1) };
-    place(main, LogicalSize::new(kept.width.max(SMALLEST.0), height).to_physical(scale));
+    let size = if kept.wide {
+        LogicalSize::new(kept.wide_width.max(SMALLEST_WIDE.0), kept.wide_height.max(SMALLEST_WIDE.1))
+    } else {
+        LogicalSize::new(kept.width.max(SMALLEST.0), height)
+    };
+    place(main, size.to_physical(scale));
     if apart {
         let _ = main.set_max_size(Some(LogicalSize::new(10_000.0, kept.head)));
     }
 }
 
-fn tell(app: &AppHandle, apart: bool) {
-    let _ = app.emit_to(PLAYER, "songs-apart", apart);
+/// How the music player is laid out, for its page.
+#[derive(Serialize, Clone, Copy)]
+pub struct Layout {
+    apart: bool,
+    wide: bool,
+    left: bool,
+}
+
+fn layout(kept: Kept) -> Layout {
+    Layout { apart: kept.apart(), wide: kept.wide, left: kept.list_left }
+}
+
+fn tell(app: &AppHandle) {
+    let _ = app.emit_to(PLAYER, "player-layout", layout(app.state::<Shape>().kept()));
 }
 
 /// The music player's window, made the first time it is wanted. Not to be called on the windows' own thread.
@@ -193,14 +236,13 @@ fn build(app: &AppHandle) -> Option<WebviewWindow> {
     let handle = app.clone();
     window.on_window_event(move |event| match event {
         WindowEvent::Moved(_) => {
-            follow(&handle);
             // minimised, Windows parks it far off the screen: that is not a place to remember
             let at = player(&handle).filter(|_| up(&handle)).and_then(|w| w.outer_position().ok());
             if let Some(at) = at.filter(|at| at.x > -30_000) {
                 handle.state::<Shape>().change(|k| k.at = Some((at.x, at.y)));
             }
         }
-        WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => follow(&handle),
+        WindowEvent::Resized(_) => keep_small(&handle),
         WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
             crate::windows::close_music(&handle);
@@ -251,14 +293,11 @@ fn window(app: &AppHandle) -> Option<WebviewWindow> {
         .build()
         .ok()?;
     let handle = app.clone();
-    window.on_window_event(move |event| match event {
-        // resized against the player's left side, it has to move to stay against it
-        WindowEvent::Resized(_) if !handle.state::<Shape>().dragging.load(Ordering::Relaxed) => follow(&handle),
-        WindowEvent::CloseRequested { api, .. } => {
+    window.on_window_event(move |event| {
+        if let WindowEvent::CloseRequested { api, .. } = event {
             api.prevent_close();
             merge(&handle);
         }
-        _ => {}
     });
     Some(window)
 }
@@ -267,71 +306,56 @@ fn window(app: &AppHandle) -> Option<WebviewWindow> {
 pub fn show(app: &AppHandle) {
     let shape = app.state::<Shape>();
     let kept = shape.kept();
-    if !kept.side.apart() || !up(app) {
+    if !kept.apart() || !up(app) {
         return;
     }
     let (Some(window), Some(main)) = (window(app), player(app)) else { return };
     let _ = window.set_size(LogicalSize::new(kept.list_width, kept.list_height));
     let size = LogicalSize::new(kept.list_width, kept.list_height).to_physical::<i32>(scale(&main));
     let free = Rect { x: kept.list_x, y: kept.list_y, width: size.width, height: size.height };
-    let beside = seen(&main).and_then(|p| Some((p, dock::beside(p, kept.side, size.width, size.height)?)));
-    let at = match beside {
-        Some((player, list)) => on_screen_together(&main, player, list),
-        None => screen(&window).map_or(free, |s| dock::onto(s, free)),
-    };
-    put(&window, at);
+    put(&window, screen(&window).map_or(free, |s| dock::onto(s, free)));
     let _ = window.show();
 }
 
-/// A list beside a player that stands at the edge of the screen would be off it: the two are moved over together.
-/// Answers where the list then is.
-fn on_screen_together(main: &WebviewWindow, player: Rect, list: Rect) -> Rect {
-    let Some(screen) = screen(main) else { return list };
-    let pair = Rect {
-        x: player.x.min(list.x),
-        y: player.y,
-        width: player.width + list.width,
-        height: player.height.max(list.height),
-    };
-    let moved = dock::onto(screen, pair);
-    let (over, down) = (moved.x - pair.x, moved.y - pair.y);
-    if let (true, Ok(at)) = ((over, down) != (0, 0), main.outer_position()) {
-        let _ = main.set_position(PhysicalPosition::new(at.x + over, at.y + down));
-    }
-    Rect { x: list.x + over, y: list.y + down, ..list }
-}
-
-/// The player moved or changed size: a list against its side goes with it.
-pub fn follow(app: &AppHandle) {
-    let Some(shape) = app.try_state::<Shape>() else { return };
-    let side = shape.kept().side;
-    let Some(main) = player(app) else { return };
-    if main.is_maximized().unwrap_or(false) {
+/// The music player is a small window: it is never blown up to the whole screen.
+fn keep_small(app: &AppHandle) {
+    if let Some(main) = player(app).filter(|w| w.is_maximized().unwrap_or(false)) {
         let _ = main.unmaximize();
-    }
-    let Some(window) = list(app) else { return };
-    if !window.is_visible().unwrap_or(false) || main.is_minimized().unwrap_or(true) {
-        return;
-    }
-    if let (Some(player), Ok(size)) = (seen(&main), window.outer_size()) {
-        if let Some(at) = dock::beside(player, side, size.width as i32, size.height as i32) {
-            put(&window, at);
-        }
     }
 }
 
 /// The list goes back inside the player.
 fn merge(app: &AppHandle) {
     let shape = app.state::<Shape>();
-    remember(app);
-    shape.change(|k| k.side = Side::Inside);
+    remember(app); // in the layout it still has
+    shape.change(|k| (k.side, k.wide) = (Side::Inside, false));
     if let Some(window) = list(app) {
         let _ = window.hide();
     }
     if let Some(main) = player(app) {
         tall(&main, shape.kept());
     }
-    tell(app, false);
+    tell(app);
+}
+
+/// The list takes its place beside the song, on the side it was dropped at or else on the one it had.
+fn widen(app: &AppHandle, left: Option<bool>) {
+    let shape = app.state::<Shape>();
+    let was = shape.kept();
+    let Some(main) = player(app).filter(|_| !was.wide || left.is_some_and(|l| l != was.list_left)) else { return };
+    remember(app);
+    shape.change(|k| (k.wide, k.side, k.list_left) = (true, Side::Inside, left.unwrap_or(k.list_left)));
+    let kept = shape.kept();
+    if let Some(window) = list(app) {
+        let _ = window.hide();
+    }
+    // a list put on the left grows the window that way
+    if let (true, false, Ok(at), Ok(size)) = (kept.list_left, was.wide, main.outer_position(), main.inner_size()) {
+        let grown = (kept.wide_width * scale(&main)) as i32 - size.width as i32;
+        let _ = main.set_position(PhysicalPosition::new(at.x - grown.max(0), at.y));
+    }
+    tall(&main, kept);
+    tell(app);
 }
 
 /// The list leaves the player, keeping the size it had; the caller says where it goes.
@@ -342,11 +366,11 @@ fn part(app: &AppHandle, side: Side) -> Option<WebviewWindow> {
     }
     let window = window(app)?;
     remember(app); // while the list is still inside, the player's full height is the one to keep
-    shape.change(|k| k.side = side);
+    shape.change(|k| (k.side, k.wide) = (side, false));
     let kept = shape.kept();
     let _ = window.set_size(LogicalSize::new(kept.list_width, kept.list_height));
     tall(&player(app)?, kept);
-    tell(app, true);
+    tell(app);
     Some(window)
 }
 
@@ -360,7 +384,6 @@ fn button_held() -> bool {
 /// Carries the list's window with the pointer until the button is let go, holding it to the player's sides as it comes
 /// near, and then leaves it where it is.
 fn carry(app: &AppHandle) {
-    let shape = app.state::<Shape>();
     let Some(main) = player(app) else { return };
     let near = (NEAR * scale(&main)).round() as i32;
     let window = match list(app).filter(|w| w.is_visible().unwrap_or(false)) {
@@ -395,11 +418,8 @@ fn carry(app: &AppHandle) {
     let dropped = Rect { x: at.x, y: at.y, width: size.width as i32, height: size.height as i32 };
     match dock::snap(player, dropped, near) {
         Side::Inside => merge(app),
-        side => {
-            shape.change(|k| k.side = side);
-            remember(app);
-            follow(app);
-        }
+        Side::Free => remember(app),
+        side => widen(app, Some(side == Side::Left)),
     }
 }
 
@@ -411,8 +431,23 @@ pub fn closing(app: &AppHandle) {
 }
 
 #[tauri::command]
-pub fn songs_apart(shape: State<Shape>) -> bool {
-    shape.kept().side.apart()
+pub fn player_layout(shape: State<Shape>) -> Layout {
+    layout(shape.kept())
+}
+
+/// Lays the player out across, or down again with the list inside. Each keeps the size it was left at.
+#[tauri::command]
+pub async fn set_player_wide(app: AppHandle, on: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if on {
+            return widen(&app, None);
+        }
+        if app.state::<Shape>().kept().wide {
+            merge(&app);
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// The heading of the list was dragged: out of the player, or around the screen.
@@ -427,16 +462,10 @@ pub async fn songs_drag(app: AppHandle) -> Result<(), String> {
     done.map_err(|e| e.to_string())
 }
 
-/// Out to the player's side without dragging.
+/// To the player's side without dragging.
 #[tauri::command]
 pub async fn songs_pop(app: AppHandle) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        if part(&app, Side::Right).is_some() {
-            show(&app);
-        }
-    })
-    .await
-    .map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || widen(&app, None)).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -447,12 +476,13 @@ pub fn songs_dock(app: AppHandle) {
 /// The page says how high the player is without the list.
 #[tauri::command]
 pub fn fit_player(app: AppHandle, shape: State<Shape>, height: f64) {
-    if !height.is_finite() {
+    // across, the top is as high as the window
+    if !height.is_finite() || shape.kept().wide {
         return;
     }
     shape.change(|k| k.head = height.clamp(200.0, 700.0));
     let kept = shape.kept();
-    if let (true, Some(main)) = (kept.side.apart(), player(&app)) {
+    if let (true, Some(main)) = (kept.apart(), player(&app)) {
         tall(&main, kept);
     }
 }

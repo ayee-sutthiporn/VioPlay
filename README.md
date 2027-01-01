@@ -37,7 +37,7 @@ A video player and film library for Windows, built with Rust, Tauri 2, Svelte 5 
 - Minimising it gives a mini player, as a small bar or a round bubble, that can be pinned over other windows
 - Each song in the list shows its cover and waveform; playlists are in name order and can be rearranged by dragging
 - Songs follow one another, with shuffle and repeat (all or one); the size you give the window is remembered
-- Drag the heading of the song list to pull it into a window of its own: it snaps to the left or right of the player and moves and minimises with it; drop it on the foot of the player (or double-click the heading) to put it back
+- Two layouts, switched by a button: tall, or wide with the song on one side and the list on the other. Drag the heading of the song list out to make it a window of its own; drop it at the player's left or right to get the wide layout on that side, or at its foot to put it back underneath. Each layout keeps its own window size
 - The waves are worked out by ffmpeg on your machine; nothing about your music is sent anywhere
 - Can be registered for music files separately from video files
 

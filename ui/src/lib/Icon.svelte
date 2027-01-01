@@ -21,6 +21,8 @@
   import gear from "@phosphor-icons/core/regular/gear.svg?raw";
   import down from "@phosphor-icons/core/regular/caret-down.svg?raw";
 
+  import columns from "@phosphor-icons/core/fill/columns-fill.svg?raw";
+  import rows from "@phosphor-icons/core/fill/rows-fill.svg?raw";
   import shuffle from "@phosphor-icons/core/fill/shuffle-fill.svg?raw";
   import repeat from "@phosphor-icons/core/fill/repeat-fill.svg?raw";
   import repeatOnce from "@phosphor-icons/core/fill/repeat-once-fill.svg?raw";
@@ -37,7 +39,7 @@
 
   const icons = {
     pin, unpin,
-    swap, close, mini,
+    swap, close, mini, columns, rows,
     menu, search, shuffle, repeat, "repeat-once": repeatOnce, notes,
     backward, forward, play, pause, speaker, "speaker-off": speakerOff, folder, "folder-open": folderOpen, list, settings,
     expand, shrink, film, refresh, edit, left, right, sliders, gear, down,

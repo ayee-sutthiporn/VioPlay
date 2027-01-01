@@ -12,7 +12,9 @@
   import { chooseSongs, playlists, watchPlaylists } from "./playlists.svelte";
   import Icon from "./Icon.svelte";
 
-  let { view, apart, onOpen, onSettings }: { view: Snapshot; apart: boolean; onOpen: () => void; onSettings: () => void } = $props();
+  // beside the song in the wide player, the list stays where it is
+  let { view, apart, wide = false, onOpen, onSettings }:
+    { view: Snapshot; apart: boolean; wide?: boolean; onOpen: () => void; onSettings: () => void } = $props();
 
   const tab = $derived(playlists.tab);
   const chosen = $derived(playlists.all.find((l) => l.name === tab));
@@ -200,9 +202,11 @@
         <button class="tab new" title={t("สร้างเพลย์ลิสต์")} onclick={() => ask(null)}>{t("+ ใหม่")}</button>
       {/if}
     </div>
-    <button class="pop" title={t(apart ? "เก็บรายการกลับเข้าเครื่องเล่น" : "แยกรายการเป็นหน้าต่าง")}
-            aria-label={t(apart ? "เก็บรายการกลับเข้าเครื่องเล่น" : "แยกรายการเป็นหน้าต่าง")}
+    {#if !wide}
+    <button class="pop" title={t(apart ? "เก็บรายการกลับเข้าเครื่องเล่น" : "วางรายการไว้ด้านข้าง")}
+            aria-label={t(apart ? "เก็บรายการกลับเข้าเครื่องเล่น" : "วางรายการไว้ด้านข้าง")}
             onclick={(e) => { swap(); e.currentTarget.blur(); }}><Icon name={apart ? "shrink" : "expand"} size={16} /></button>
+    {/if}
   </div>
   {#if problem}<div class="problem">{t(problem)}</div>{/if}
   <div class="songs" role="presentation" bind:this={list} onpointermove={carry} onpointerup={drop} onpointercancel={() => ((held = null), (moving = null))}>
