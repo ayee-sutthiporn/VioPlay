@@ -1,4 +1,4 @@
-use crate::{ai_subtitles, history::History, language::{self, Track}, picture, playlist, settings::{self, Prefs, Settings}};
+use crate::{ai_subtitles, history::History, language::{self, Track}, picture, playlist, settings::{self, Prefs, Settings}, sounds::Sound};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -58,6 +58,8 @@ pub struct Snapshot {
     pub adjust: [f32; 4],
     pub picture_mode: String,
     pub audio_mode: String,
+    /// What the equalizer is set to, for the sliders.
+    pub sound: Sound,
     pub hdr_to_sdr: bool,
     pub hdr: bool,
     pub subtitle_delay_ms: i64,
@@ -174,7 +176,7 @@ impl<E: Engine> Player<E> {
         self.ended = false;
         self.engine.set_aspect(&self.prefs.aspect);
         self.engine.set_adjust(self.prefs.adjust);
-        self.engine.set_equalizer(picture::audio_preset(&self.prefs.audio_mode));
+        self.apply_sound();
         self.engine.set_delays(self.delays.0, self.delays.1);
         let mut subtitles = playlist::subtitles_for(path);
         if let Some(made) = self.subtitle_store.as_deref().and_then(|s| ai_subtitles::existing(s, path)) {
@@ -287,8 +289,39 @@ impl<E: Engine> Player<E> {
         let preset = picture::audio_preset(mode);
         if preset.is_some() || mode == "normal" {
             self.prefs.audio_mode = mode.into();
-            self.engine.set_equalizer(preset);
+            self.apply_sound();
         }
+    }
+
+    /// Sliders moved by hand, or a saved sound chosen.
+    pub fn set_sound(&mut self, name: Option<&str>, sound: Sound) {
+        self.prefs.audio_mode = name.map_or_else(|| "custom".into(), |name| format!("mine:{name}"));
+        self.prefs.sound = sound.clamped();
+        self.apply_sound();
+    }
+
+    /// A saved sound was saved again, renamed or (None) removed: the one in use follows. A removed one stays as it sounds.
+    pub fn sound_changed(&mut self, name: &str, now: Option<(&str, Sound)>) {
+        if self.prefs.audio_mode.strip_prefix("mine:") != Some(name) {
+            return;
+        }
+        match now {
+            Some((name, sound)) => self.set_sound(Some(name), sound),
+            None => self.prefs.audio_mode = "custom".into(),
+        }
+    }
+
+    fn sound(&self) -> Option<Sound> {
+        let mode = self.prefs.audio_mode.as_str();
+        if mode == "custom" || mode.starts_with("mine:") {
+            return Some(self.prefs.sound);
+        }
+        picture::audio_preset(mode).map(|(preamp, bands)| Sound { preamp, bands })
+    }
+
+    fn apply_sound(&mut self) {
+        let sound = self.sound();
+        self.engine.set_equalizer(sound.map(|s| (s.preamp, s.bands)));
     }
 
     pub fn add_subtitle(&mut self, file: &Path) {
@@ -504,6 +537,7 @@ impl<E: Engine> Player<E> {
             adjust: self.prefs.adjust,
             picture_mode: self.prefs.picture_mode.clone(),
             audio_mode: self.prefs.audio_mode.clone(),
+            sound: self.sound().unwrap_or_default(),
             hdr_to_sdr: self.prefs.hdr_to_sdr,
             hdr: self.current.as_ref().and_then(|p| p.file_name()).is_some_and(|n| picture::looks_hdr(&n.to_string_lossy())),
             subtitle_delay_ms: self.delays.0,
@@ -824,9 +858,32 @@ mod tests {
         p.set_aspect("4:3");
         p.engine.calls.clear();
         p.open(&b, 1);
-        for wanted in ["aspect 4:3", "adjust [0.92, 1.12, 1.08, 1.0]", "equalizer 10"] {
+        for wanted in ["aspect 4:3", "adjust [0.92, 1.12, 1.08, 1.0]", "equalizer 8"] {
             assert!(p.engine.calls.contains(&wanted.to_string()), "{wanted} {:?}", p.engine.calls);
         }
+    }
+
+    #[test]
+    fn a_sound_set_by_hand_or_saved_applies_to_the_next_file_and_follows_its_name() {
+        let (_dir, a, b) = folder();
+        let mut p = player();
+        p.open(&a, 0);
+        let sound = Sound { preamp: 3.0, ..Sound::default() };
+        p.set_sound(None, sound);
+        assert_eq!((p.prefs.audio_mode.as_str(), p.engine.calls.last().unwrap().as_str()), ("custom", "equalizer 3"));
+        p.set_sound(Some("Cans"), sound);
+        p.engine.calls.clear();
+        p.open(&b, 1);
+        assert!(p.engine.calls.contains(&"equalizer 3".to_string()), "{:?}", p.engine.calls);
+        assert_eq!(p.tick(2).sound, sound);
+        p.sound_changed("Cans", Some(("Buds", Sound { preamp: 2.0, ..sound })));
+        let preamp = p.tick(3).sound.preamp;
+        assert_eq!((p.prefs.audio_mode.as_str(), preamp), ("mine:Buds", 2.0));
+        p.sound_changed("Buds", None);
+        let preamp = p.tick(4).sound.preamp;
+        assert_eq!((p.prefs.audio_mode.as_str(), preamp), ("custom", 2.0));
+        p.set_audio_mode("normal");
+        assert_eq!(p.tick(5).sound, Sound::default());
     }
 
     #[test]

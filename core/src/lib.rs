@@ -30,4 +30,5 @@ pub mod folders;
 pub mod removed;
 pub mod delete;
 pub mod dock;
+pub mod sounds;
 pub mod tmdb;

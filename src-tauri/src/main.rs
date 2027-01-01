@@ -11,6 +11,7 @@ mod playlists;
 mod secret;
 mod session;
 mod shape;
+mod sounds;
 mod subtitles;
 mod tmdb;
 mod update;
@@ -37,6 +38,7 @@ fn main() {
             app.manage(windows::Video(video));
             // before the player, whose thread writes down the song that is on
             app.manage(playlists::Lists::load());
+            app.manage(sounds::Store::load());
             app.manage(session::Session::start(app.handle().clone(), video, session::Role::Film));
             app.manage(session::Music(session::Session::start(app.handle().clone(), 0, session::Role::Music)));
             app.manage(pictures::Pictures::default());
@@ -70,7 +72,8 @@ fn main() {
             tmdb::tmdb_ready, tmdb::tmdb_built_in, tmdb::film_info, tmdb::film_search, tmdb::film_choose, tmdb::film_image, tmdb::film_details, tmdb::film_groups,
             library::edit_categories, library::lengths, pictures::picture, pictures::preview, session::set_hdr_to_sdr,
             session::delay_subtitle, session::delay_audio, session::set_aspect, session::set_picture_mode, session::set_adjust,
-            session::set_audio_mode, session::add_subtitle, session::audio_devices, library::set_card, library::card_entry,
+            session::set_audio_mode, sounds::sound_list, sounds::set_sound, sounds::sound_pick, sounds::sound_save,
+            sounds::sound_rename, sounds::sound_delete, session::add_subtitle, session::audio_devices, library::set_card, library::card_entry,
             secret::secret_state, secret::secret_unlock, secret::secret_lock, secret::secret_cards, secret::put_away,
             secret::take_out, secret::encrypt, secret::stow_films, ai::ai_sort, ai::ai_name, ai::film_name, ai::ai_models, association::association_state, association::set_association, subtitles::subtitle_sources, subtitles::subtitle_start, subtitles::subtitle_cancel,
             subtitles::subtitle_exists, subtitles::subtitle_delete,

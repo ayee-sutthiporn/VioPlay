@@ -2,6 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 
 export interface Track { id: number; label: string; language: string | null }
+export interface Sound { preamp: number; bands: number[] }
+export interface Saved { name: string; sound: Sound }
 export interface Item { name: string; current: boolean }
 export interface Snapshot {
   state: "idle" | "opening" | "playing" | "paused" | "ended" | "failed";
@@ -9,7 +11,7 @@ export interface Snapshot {
   audio: Track[]; audio_id: number | null; subtitles: Track[]; subtitle_id: number;
   playlist: Item[]; 
   playlist_open: boolean; playlist_width: number; fullscreen: boolean; maximized: boolean; error: string | null;
-  max_volume: number; aspect: string; adjust: number[]; picture_mode: string; audio_mode: string;
+  max_volume: number; aspect: string; adjust: number[]; picture_mode: string; audio_mode: string; sound: Sound;
   hdr_to_sdr: boolean; hdr: boolean; subtitle_delay_ms: number; audio_delay_ms: number; chapters: number[];
   music: boolean; path: string; shuffle: boolean; repeat: "off" | "all" | "one"; list: string;
 }
@@ -42,7 +44,7 @@ export const empty: Snapshot = {
   state: "idle", time_ms: 0, length_ms: 0, title: "", volume: 100, muted: false, rate: 1,
   audio: [], audio_id: null, subtitles: [], subtitle_id: -1, playlist: [], 
   playlist_open: false, playlist_width: 340, fullscreen: false, maximized: false, error: null,
-  max_volume: 100, aspect: "auto", adjust: [1, 1, 1, 1], picture_mode: "standard", audio_mode: "normal",
+  max_volume: 100, aspect: "auto", adjust: [1, 1, 1, 1], picture_mode: "standard", audio_mode: "normal", sound: { preamp: 0, bands: Array(10).fill(0) },
   hdr_to_sdr: false, hdr: false, subtitle_delay_ms: 0, audio_delay_ms: 0, chapters: [],
   music: false, path: "", shuffle: false, repeat: "off", list: "",
 };
@@ -50,7 +52,8 @@ export const empty: Snapshot = {
 export const rates = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2];
 export const aspects: [string, string][] = [["auto", "อัตโนมัติ"], ["16:9", "16:9"], ["4:3", "4:3"], ["21:9", "21:9"], ["fill", "ขยายเต็มจอ"]];
 export const pictureModes: [string, string][] = [["standard", "มาตรฐาน"], ["cinema", "โรงหนัง"], ["vivid", "สีสด"], ["night", "กลางคืน"], ["bright", "ห้องสว่าง"], ["hdr", "ชดเชย HDR"]];
-export const audioModes: [string, string][] = [["normal", "ปกติ"], ["speech", "เน้นเสียงพูด"], ["bass", "เน้นเบส"], ["loud", "ดังพิเศษ"], ["night", "กลางคืน"]];
+export const audioModes: [string, string][] = [["normal", "ปกติ"], ["speech", "เน้นเสียงพูด"], ["bass", "เน้นเบส"], ["loud", "ดังพิเศษ"], ["night", "กลางคืน"],
+  ["pop", "ป๊อป"], ["rock", "ร็อก"], ["jazz", "แจ๊ส"], ["classical", "คลาสสิก"], ["electronic", "อิเล็กทรอนิกส์"], ["clear", "เสียงใส"]];
 
 export function clock(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000));

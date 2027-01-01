@@ -86,13 +86,18 @@ pub(crate) fn data_folder() -> PathBuf {
     PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("VioPlay")
 }
 
+/// What the viewer chose for this player: each has its own file.
+fn write_prefs(data: &Path, player: &Player<VlcEngine>, role: Role) {
+    let name = if role == Role::Music { "music.json" } else { "player.json" };
+    let _ = store::save(&data.join(name), &player.prefs);
+}
+
 fn write(data: &Path, player: &Player<VlcEngine>, role: Role) {
+    write_prefs(data, player, role);
     if role == Role::Music {
-        let _ = store::save(&data.join("music.json"), &player.prefs);
         return;
     }
     let _ = store::save(&data.join("settings.json"), &player.settings);
-    let _ = store::save(&data.join("player.json"), &player.prefs);
     let _ = store::save(&data.join("history.json"), &player.history);
 }
 
@@ -185,6 +190,15 @@ impl Session {
         if let Some(tx) = &self.tx {
             let _ = tx.send(Message::Do(Box::new(action)));
         }
+    }
+
+    /// A choice of the viewer's: done, and written down at once.
+    pub(crate) fn change(&self, action: impl FnOnce(&mut Player<VlcEngine>) + Send + 'static) {
+        let role = self.role;
+        self.send(move |player, _| {
+            action(player);
+            write_prefs(&data_folder(), player, role);
+        });
     }
 
     /// Runs `question` on the player thread and waits for the answer; None when there is no player.
@@ -341,19 +355,13 @@ pub fn jump(window: WebviewWindow, index: usize) {
 #[tauri::command]
 pub fn set_shuffle(window: WebviewWindow, on: bool) {
     let session = of(&window);
-    session.send(move |player, _| {
-        player.set_shuffle(on);
-        let _ = store::save(&data_folder().join("player.json"), &player.prefs);
-    });
+    session.change(move |player| player.set_shuffle(on));
 }
 
 #[tauri::command]
 pub fn set_repeat(window: WebviewWindow, mode: String) {
     let session = of(&window);
-    session.send(move |player, _| {
-        player.set_repeat(&mode);
-        let _ = store::save(&data_folder().join("player.json"), &player.prefs);
-    });
+    session.change(move |player| player.set_repeat(&mode));
 }
 
 #[tauri::command]
@@ -448,8 +456,8 @@ pub fn set_adjust(session: State<Session>, adjust: [f32; 4]) {
 }
 
 #[tauri::command]
-pub fn set_audio_mode(session: State<Session>, mode: String) {
-    session.send(move |player, _| player.set_audio_mode(&mode));
+pub fn set_audio_mode(window: WebviewWindow, mode: String) {
+    of(&window).change(move |player| player.set_audio_mode(&mode));
 }
 
 #[tauri::command]

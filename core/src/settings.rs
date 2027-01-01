@@ -155,6 +155,8 @@ pub struct Prefs {
     pub adjust: [f32; 4],
     pub picture_mode: String,
     pub audio_mode: String,
+    /// The values when the mode is "custom" or a saved one ("mine:<name>").
+    pub sound: crate::sounds::Sound,
     pub hdr_to_sdr: bool,
     /// Songs only: play them in a mixed-up order.
     pub shuffle: bool,
@@ -167,7 +169,7 @@ impl Default for Prefs {
         Prefs {
             volume: 100, muted: false, rate: 1.0, subtitles_on: None, subtitle_language: None,
             audio_language: None, playlist_open: false, playlist_width: 340.0,
-            aspect: "auto".into(), adjust: [1.0; 4], picture_mode: "standard".into(), audio_mode: "normal".into(), hdr_to_sdr: false,
+            aspect: "auto".into(), adjust: [1.0; 4], picture_mode: "standard".into(), audio_mode: "normal".into(), sound: Default::default(), hdr_to_sdr: false,
             shuffle: false, repeat: "off".into(),
         }
     }
@@ -179,6 +181,7 @@ impl Prefs {
     pub fn clamp(&mut self) {
         self.volume = self.volume.min(200);
         self.adjust = crate::picture::clamp_adjust(self.adjust);
+        self.sound = self.sound.clamped();
         self.rate = if self.rate.is_finite() { self.rate.clamp(0.25, 2.0) } else { 1.0 };
         self.playlist_width = self.playlist_width.clamp(240.0, 640.0);
         if !REPEATS.contains(&self.repeat.as_str()) {

@@ -2,7 +2,7 @@
   import { t } from "./i18n.svelte";
   import { aspects, audioModes, pictureModes, send, type Snapshot } from "./api";
 
-  let { view, onClose }: { view: Snapshot; onClose: () => void } = $props();
+  let { view, onClose, onSound }: { view: Snapshot; onClose: () => void; onSound: () => void } = $props();
   const sliders: [string, number, number][] = [["ความสว่าง", 0.5, 1.5], ["คอนทราสต์", 0.5, 1.5], ["ความสดของสี", 0, 2], ["แกมมา", 0.5, 2]];
 
   function slide(index: number, e: Event) {
@@ -39,6 +39,7 @@
     onchange={(e) => { send("set_hdr_to_sdr", { on: e.currentTarget.checked }); release(e); }} />{t("แปลง HDR เป็น SDR")}</label>
   {@render group("อัตราส่วนภาพ", aspects, view.aspect, "set_aspect", "aspect")}
   {@render group("โหมดเสียง", audioModes, view.audio_mode, "set_audio_mode", "mode")}
+  <button class="more" onclick={onSound}>{t("ปรับแต่งเสียง…")}</button>
   <button class="reset" onclick={reset}>{t("คืนค่าเริ่มต้น")}</button>
 </div>
 
@@ -56,4 +57,5 @@
   label.check input { width: auto; accent-color: #7c5cff; }
   .value { width: 32px; font-variant-numeric: tabular-nums; }
   .reset { margin-top: 16px; }
+  .more { display: block; margin-top: 8px; }
 </style>

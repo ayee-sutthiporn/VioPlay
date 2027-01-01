@@ -10,6 +10,7 @@
   import WaveMenu from "./WaveMenu.svelte";
   import Icon from "./Icon.svelte";
   import SongList from "./SongList.svelte";
+  import SoundPanel from "./SoundPanel.svelte";
   import { plain, tintOf, type Tint } from "./tint";
 
   let { view, step, onOpen, onSettings }: { view: Snapshot; step: number; onOpen: () => void; onSettings: () => void } = $props();
@@ -28,6 +29,7 @@
     localStorage.setItem("vioplay.music.colour", colour);
   });
   let loud = $state(false); // the volume slider is out
+  let tuning = $state(false); // the sound panel is open
   let apart = $state(false);
   let wide = $state(false); // the list beside the song instead of under it
   let left = $state(false); // and on its left
@@ -96,6 +98,8 @@
     <!-- the volume keeps out of the way, so that it is not taken for the song's own bar -->
     <button class={{ open: loud }} title={`${t("ระดับเสียง")} ${view.volume}`} aria-label={t("ระดับเสียง")} aria-expanded={loud}
             onclick={(e) => { loud = !loud; release(e); }}><Icon name={view.muted ? "speaker-off" : "speaker"} /></button>
+    <button class={{ open: tuning }} title={t("ปรับแต่งเสียง")} aria-label={t("ปรับแต่งเสียง")} aria-expanded={tuning}
+            onclick={(e) => { tuning = !tuning; loud = false; release(e); }}><Icon name="sliders" /></button>
     <button class="turn" title={t(wide ? "แบบแนวตั้ง" : "แบบแนวนอน")} aria-label={t(wide ? "แบบแนวตั้ง" : "แบบแนวนอน")}
             onclick={(e) => { send("set_player_wide", { on: !wide }); release(e); }}><Icon name={wide ? "rows" : "columns"} /></button>
   </div>
@@ -167,6 +171,8 @@
 
   {#if !apart}<div class="panel-list"><SongList {view} {apart} {wide} {onOpen} {onSettings} /></div>{/if}
 </div>
+
+{#if tuning}<SoundPanel {view} onClose={() => (tuning = false)} />{/if}
 
 {#if choosing}
   <WaveMenu x={choosing.x} y={choosing.y} {style} {colour} onStyle={(s) => (style = s)} onColour={(c) => (colour = c)}

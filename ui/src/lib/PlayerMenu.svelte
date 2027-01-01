@@ -2,8 +2,8 @@
   import { t } from "./i18n.svelte";
   import { aspects, audioModes, pictureModes, rates, send, type Snapshot } from "./api";
 
-  let { view, x, y, onClose, onPicture, onPlaylist, onOpen, onSettings, onHome }:
-    { view: Snapshot; x: number; y: number; onClose: () => void; onPicture: () => void; onPlaylist: () => void;
+  let { view, x, y, onClose, onPicture, onSound, onPlaylist, onOpen, onSettings, onHome }:
+    { view: Snapshot; x: number; y: number; onClose: () => void; onPicture: () => void; onSound: () => void; onPlaylist: () => void;
       onOpen: () => void; onSettings: () => void; onHome: () => void } = $props();
 
   interface Row { label: string; key?: string; checked?: boolean; rows?: Row[]; pick?: () => void }
@@ -35,6 +35,7 @@
     { label: t("อัตราส่วนภาพ"), key: "V", rows: choices("set_aspect", "aspect", aspects, view.aspect) },
     { label: t("โหมดภาพ"), rows: choices("set_picture_mode", "mode", pictureModes, view.picture_mode) },
     { label: t("โหมดเสียง"), rows: choices("set_audio_mode", "mode", audioModes, view.audio_mode) },
+    { label: t("ปรับแต่งเสียง…"), pick: onSound },
     { label: t("ปรับภาพและเสียง…"), pick: onPicture, key: "P" },
     { label: t("รายการเล่น"), checked: view.playlist_open, pick: onPlaylist, key: "L" },
     { label: t("เปิดไฟล์"), pick: onOpen, key: "Ctrl+O" },

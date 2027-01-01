@@ -2,6 +2,25 @@
 
 แต่ละหัวข้อคือข้อความที่ผู้ใช้เห็นตอนแอปแจ้งว่ามีรุ่นใหม่ เขียนหัวข้อของรุ่นนั้นก่อนรัน `scripts\release.ps1` โดยแยก `### th` `### en` `### zh` แอปจะแสดงภาษาที่ผู้ใช้เลือก
 
+## 0.13.0
+### th
+- ปรับแต่งเสียงได้ทั้งหนังและเพลง: มีเสียงสำเร็จรูป 11 แบบ หรือปรับเอง 10 ย่านแล้วตั้งชื่อบันทึกไว้
+- เปิดจากปุ่มข้างปุ่มระดับเสียงในหน้าเพลง หรือคลิกขวาที่หนังแล้วเลือก “ปรับแต่งเสียง”
+- แก้โหมดเสียงที่ทำให้เสียงเบาลง ตอนนี้จะดังกว่าเดิมชัดเจน ถ้าเคยเร่งเสียงชดเชยไว้ให้ลดลงก่อน
+- แก้การกดสุ่มหรือเล่นซ้ำในหน้าเพลงที่ไปเปลี่ยนค่าที่ตั้งไว้ของหน้าหนัง
+
+### en
+- Sound settings for films and music: eleven ready-made sounds, or set ten bands yourself and save them under a name
+- Open them with the button next to the volume on the music page, or right-click a film and choose “Sound”
+- Sound modes no longer make everything quieter. They are now noticeably louder, so turn the volume down first if you had raised it to make up
+- Shuffle and repeat on the music page no longer change what was chosen for films
+
+### zh
+- 影片和音乐均可调节音效：内置 11 种音效，也可自行调整 10 个频段并命名保存
+- 在音乐页面点击音量旁的按钮，或在影片上右键选择“音效调节”
+- 修复了音效模式让声音变小的问题。现在明显更响，如果之前调高过音量请先调低
+- 修复了在音乐页面切换随机或循环播放会改动影片设置的问题
+
 ## 0.12.0
 ### th
 - หน้าเพลงมีแบบแนวนอน: เพลงอยู่ข้างหนึ่ง รายการเพลงอยู่อีกข้าง สลับกับแนวตั้งได้จากปุ่มมุมขวาบน

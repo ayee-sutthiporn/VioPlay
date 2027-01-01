@@ -481,7 +481,8 @@ impl Engine for VlcEngine {
                 return;
             };
             let equalizer = (self.api.libvlc_audio_equalizer_new)();
-            (self.api.libvlc_audio_equalizer_set_preamp)(equalizer, preamp);
+            // libVLC takes 12 dB off whatever goes through its equalizer: 12 here is the sound as it was
+            (self.api.libvlc_audio_equalizer_set_preamp)(equalizer, (preamp + 12.0).clamp(-20.0, 20.0));
             for (band, value) in bands.iter().enumerate() {
                 (self.api.libvlc_audio_equalizer_set_amp_at_index)(equalizer, *value, band as c_uint);
             }

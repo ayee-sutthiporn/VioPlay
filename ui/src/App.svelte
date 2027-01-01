@@ -14,6 +14,7 @@
   import Icon from "./lib/Icon.svelte";
   import PlayerMenu from "./lib/PlayerMenu.svelte";
   import PicturePanel from "./lib/PicturePanel.svelte";
+  import SoundPanel from "./lib/SoundPanel.svelte";
   import SecretRoom from "./lib/SecretRoom.svelte";
   import SubtitleProgress from "./lib/SubtitleProgress.svelte";
   import UpdateBanner from "./lib/UpdateBanner.svelte";
@@ -26,6 +27,7 @@
   $effect(() => document.documentElement.style.setProperty("--top", view.fullscreen ? "0px" : "32px"));
   $effect(() => setLanguage(settings.language));
   let showPicture = $state(false);
+  let showSound = $state(false);
   let barHeight = $state(0);
   let menu = $state<{ x: number; y: number } | null>(null);
   let shifted = $state<string | null>(null);
@@ -59,6 +61,7 @@
   async function toLibrary() {
     showSettings = false;
     showPicture = false;
+    showSound = false;
     menu = null;
     if (view.fullscreen) await send("toggle_fullscreen");
     await send("close_player");
@@ -84,6 +87,7 @@
   async function leaveSecret() {
     if (screen === "player" && view.fullscreen) await send("toggle_fullscreen");
     showPicture = false;
+    showSound = false;
     showSettings = false;
     menu = null;
     screen = "library";
@@ -143,6 +147,7 @@
       e.preventDefault();
       if (wanted !== "open") section = wanted;
       showPicture = false;
+      showSound = false;
       menu = null;
       showSettings = true;
       return;
@@ -175,7 +180,7 @@
     if (command === "toggle_fullscreen" && e.repeat) return;
     if (command === "volume_by") volumeBy(args.step as number);
     else if (command === "playlist") togglePlaylist();
-    else if (command === "picture") showPicture = !showPicture;
+    else if (command === "picture") { showSound = false; showPicture = !showPicture; }
     else if (command === "cycle_aspect") {
       const [aspect, label] = aspects[(aspects.findIndex(([a]) => a === view.aspect) + 1) % aspects.length];
       send("set_aspect", { aspect });
@@ -266,11 +271,12 @@
   {#if visible}
     {#if view.playlist_open}<Playlist {view} bottom={barHeight} />{/if}
     <ControlBar {view} bind:height={barHeight} onPlaylist={togglePlaylist} onOpen={pickFile} onSettings={() => (showSettings = !showSettings)}
-                onPicture={() => (showPicture = !showPicture)} />
+                onPicture={() => { showSound = false; showPicture = !showPicture; }} />
   {/if}
 
   {#if shifted}<div class="notice">{shifted}</div>{/if}
-  {#if showPicture}<PicturePanel {view} onClose={() => (showPicture = false)} />{/if}
+  {#if showPicture}<PicturePanel {view} onClose={() => (showPicture = false)} onSound={() => { showPicture = false; showSound = true; }} />{/if}
+  {#if showSound}<SoundPanel {view} onClose={() => (showSound = false)} />{/if}
 
   {#if visible}
     <!-- without a title bar, the name of the film goes up here -->
@@ -282,7 +288,7 @@
 {/if}
 
 {#if menu && screen === "player"}
-  <PlayerMenu {view} x={menu.x} y={menu.y} onClose={() => (menu = null)} onPicture={() => (showPicture = true)}
+  <PlayerMenu {view} x={menu.x} y={menu.y} onClose={() => (menu = null)} onPicture={() => { showSound = false; showPicture = true; }} onSound={() => { showPicture = false; showSound = true; }}
               onPlaylist={togglePlaylist} onOpen={pickFile} onSettings={() => (showSettings = true)} onHome={toLibrary} />
 {/if}
 

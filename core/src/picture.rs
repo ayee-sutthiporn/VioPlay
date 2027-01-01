@@ -21,13 +21,19 @@ pub fn clamp_adjust(adjust: [f32; 4]) -> [f32; 4] {
     std::array::from_fn(|i| if adjust[i].is_finite() { adjust[i].clamp(ranges[i].0, ranges[i].1) } else { 1.0 })
 }
 
-/// Equalizer pre-amp and ten bands in dB. None switches the equalizer off.
+/// Overall level and ten bands in dB, as `sounds::Sound` has them. None switches the equalizer off.
 pub fn audio_preset(mode: &str) -> Option<(f32, [f32; 10])> {
     Some(match mode {
         "speech" => (-2.0, [-6.0, -3.0, -1.0, 1.0, 3.0, 4.0, 2.0, 0.0, -1.0, -1.0]),
         "bass" => (-3.0, [6.0, 5.0, 3.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
-        "loud" => (10.0, [2.0, 1.0, 0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 1.0, 1.0]),
+        "loud" => (8.0, [2.0, 1.0, 0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 1.0, 1.0]),
         "night" => (-4.0, [-8.0, -6.0, -3.0, 0.0, 1.0, 1.0, -1.0, -3.0, -4.0, -5.0]),
+        "pop" => (-2.0, [-1.0, 1.0, 3.0, 4.0, 3.0, 1.0, 0.0, -1.0, -1.0, -1.0]),
+        "rock" => (-3.0, [5.0, 3.0, 1.0, -1.0, -2.0, 0.0, 2.0, 4.0, 5.0, 5.0]),
+        "jazz" => (-2.0, [3.0, 2.0, 1.0, 2.0, -1.0, -1.0, 0.0, 1.0, 2.0, 3.0]),
+        "classical" => (-1.0, [3.0, 2.0, 1.0, 0.0, 0.0, 0.0, -1.0, -1.0, 2.0, 3.0]),
+        "electronic" => (-3.0, [5.0, 4.0, 1.0, 0.0, -2.0, 1.0, 0.0, 1.0, 4.0, 5.0]),
+        "clear" => (-3.0, [-2.0, -1.0, 0.0, 0.0, 0.0, 2.0, 4.0, 5.0, 6.0, 6.0]),
         _ => return None,
     })
 }

@@ -24,7 +24,8 @@ A video player and film library for Windows, built with Rust, Tauri 2, Svelte 5 
 
 - Plays `mp4`, `mkv`, `avi` and `mov` through libVLC, with a playlist; the next episode starts as soon as one ends
 - Remembers volume, mute, speed, aspect ratio and whether subtitles are off, and carries on where you left a film (or starts over, as you prefer)
-- Audio and subtitle tracks, playback speed, aspect ratio, picture and audio modes, HDR to SDR
+- Audio and subtitle tracks, playback speed, aspect ratio, picture modes, HDR to SDR
+- A ten-band equaliser for films and music: ready-made sounds, your own saved under names, and each window remembers its choice
 - Subtitle appearance, audio output device, passthrough, hardware decoding, volume up to 200%
 - Thumbnail preview while pointing at the seek bar
 - Can be registered as a video player in Windows, with a file icon per extension
