@@ -28,7 +28,12 @@
   import menu from "@phosphor-icons/core/regular/list.svg?raw";
   import search from "@phosphor-icons/core/regular/magnifying-glass.svg?raw";
 
+  import swap from "@phosphor-icons/core/fill/swap-fill.svg?raw";
+  import close from "@phosphor-icons/core/regular/x.svg?raw";
+  import mini from "@phosphor-icons/core/fill/picture-in-picture-fill.svg?raw";
+
   const icons = {
+    swap, close, mini,
     menu, search, shuffle, repeat, "repeat-once": repeatOnce, notes,
     backward, forward, play, pause, speaker, "speaker-off": speakerOff, folder, "folder-open": folderOpen, list, settings,
     expand, shrink, film, refresh, edit, left, right, sliders, gear, down,

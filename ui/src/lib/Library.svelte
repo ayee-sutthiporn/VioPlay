@@ -15,8 +15,8 @@
   import SubtitleDialog from "./SubtitleDialog.svelte";
   import DeleteDialog from "./DeleteDialog.svelte";
 
-  let { hidden, onPlay, onSettings, onOpenFile }:
-    { hidden: boolean; onPlay: (path: string) => void; onSettings: () => void; onOpenFile: () => void } = $props();
+  let { hidden, onPlay, onSettings, onOpenFile, onMusic }:
+    { hidden: boolean; onPlay: (path: string) => void; onSettings: () => void; onOpenFile: () => void; onMusic: () => void } = $props();
   let page = $state<Page>(emptyPage);
   let filter = $state<string | null>(null);
   let picks = $state<Picks>({}); // what is pressed under a big category
@@ -347,6 +347,7 @@
     </div>
     <header>
       <button onclick={addFolder}><Icon name="folder" size={18} />{t("เพิ่มโฟลเดอร์")}</button>
+      <button onclick={onMusic}><Icon name="notes" size={18} />{t("เพลง")}</button>
       <button class="main-action" onclick={onOpenFile}><Icon name="film" size={18} />{t("เปิดไฟล์")}</button>
       <button class="icon-only" title={t("สแกนใหม่")} aria-label={t("สแกนใหม่")} onclick={reload}><Icon name="refresh" size={20} /></button>
       <button class="icon-only" title={t("ตั้งค่า")} aria-label={t("ตั้งค่า")} onclick={onSettings}><Icon name="gear" size={20} /></button>

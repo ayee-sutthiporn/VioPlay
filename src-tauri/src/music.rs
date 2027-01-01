@@ -58,6 +58,12 @@ pub(crate) fn duration_ms(track: &Path) -> Option<i64> {
     music::length_ms(&String::from_utf8_lossy(&output("ffprobe", &asked, track, &[])?))
 }
 
+pub(crate) fn tags_of(track: &Path) -> Tags {
+    let asked = ["-v", "quiet", "-of", "json", "-show_entries", "format_tags:stream_tags"];
+    let found = output("ffprobe", &asked, track, &[]).map(|json| music::tags(&String::from_utf8_lossy(&json)));
+    found.unwrap_or_default()
+}
+
 #[derive(Serialize)]
 pub struct Track {
     #[serde(flatten)]
@@ -69,9 +75,7 @@ pub struct Track {
 pub async fn track_info(room: State<'_, Room>, path: String) -> Result<Track, String> {
     let path = song(&room, path)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let asked = ["-v", "quiet", "-of", "json", "-show_entries", "format_tags:stream_tags"];
-        let tags = output("ffprobe", &asked, &path, &[]).map(|json| music::tags(&String::from_utf8_lossy(&json)));
-        Track { tags: tags.unwrap_or_default(), cover: cover(&path) }
+        Track { tags: tags_of(&path), cover: cover(&path) }
     })
     .await
     .map_err(|e| e.to_string())

@@ -2,6 +2,7 @@
   import { setLanguage, t } from "./lib/i18n.svelte";
   import { onMount } from "svelte";
   import { listen } from "@tauri-apps/api/event";
+  import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { open } from "@tauri-apps/plugin-dialog";
   import { aspects, empty, rates, send, type Settings, type Snapshot } from "./lib/api";
   import { action, settingsKey } from "./lib/keys";
@@ -10,6 +11,7 @@
   import Playlist from "./lib/Playlist.svelte";
   import MusicPlayer from "./lib/MusicPlayer.svelte";
   import { audios, isMedia, videos } from "./lib/media";
+  import { playlists } from "./lib/playlists.svelte";
   import SettingsPanel from "./lib/SettingsPanel.svelte";
   import Library from "./lib/Library.svelte";
   import Icon from "./lib/Icon.svelte";
@@ -52,6 +54,8 @@
   // songs get the tall window of a music player; the video window comes back when they are left
   const music = $derived(screen === "player" && view.music);
   $effect(() => { send("set_music_window", { on: music }); });
+  // the small player is for songs only: a film brings the big window back
+  $effect(() => { if (!music) send("mini_close"); });
 
   function wake() {
     awake = true;
@@ -107,6 +111,17 @@
       { name: t("วิดีโอ"), extensions: videos },
       { name: t("เพลง"), extensions: audios },
     ] });
+    if (typeof path === "string") play(path);
+  }
+
+  /** The music button of the main page: on with last time's songs, or else the first are chosen. */
+  async function toMusic() {
+    if (await send("music_resume")) {
+      screen = "player";
+      wake();
+      return;
+    }
+    const path = await open({ filters: [{ name: t("เพลง"), extensions: audios }] });
     if (typeof path === "string") play(path);
   }
 
@@ -208,7 +223,7 @@
   function wheel(e: WheelEvent) {
     if (screen !== "player") return; // the page scrolls itself
     wake();
-    if ((e.target as HTMLElement).closest("aside, .panel, .menu, .songs")) return; // those scroll themselves
+    if ((e.target as HTMLElement).closest("aside, .panel, .menu, .songlist")) return; // those scroll themselves
     if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
       sideways += e.deltaX;
       for (; sideways >= 100; sideways -= 100) send("seek_by", { ms: settings.seek_step_seconds * 1000 });
@@ -232,7 +247,9 @@
     const stop = [
       listen<Snapshot>("snapshot", (e) => (view = e.payload)),
       listen<string>("open-file", (e) => play(e.payload)),
-      listen<{ paths: string[] }>("tauri://drag-drop", (e) => {
+      getCurrentWebview().onDragDropEvent((e) => {
+        // over a playlist the song list takes the files
+        if (e.payload.type !== "drop" || (music && playlists.tab)) return;
         const video = e.payload.paths.find(isMedia);
         const subtitle = e.payload.paths.find((p) => /\.(srt|ass)$/i.test(p));
         if (video) play(video);
@@ -256,7 +273,7 @@
                onresize={() => { if (view.aspect === "fill") send("set_aspect", { aspect: "fill" }); }} />
 
 {#if music}
-  <MusicPlayer {view} step={settings.seek_step_seconds} onHome={toLibrary} onOpen={pickFile} onSettings={() => (showSettings = !showSettings)} />
+  <MusicPlayer {view} step={settings.seek_step_seconds} onOpen={pickFile} onSettings={() => (showSettings = !showSettings)} />
   {#if message}<div class="notice">{t(message)}</div>{/if}
 {:else if screen === "player"}
   <div class={["picture", { idle: !visible }]} role="presentation" onpointerdown={down} onpointermove={move}
@@ -293,7 +310,7 @@
 {/if}
 
 <Library bind:this={library} hidden={screen !== "library"} onPlay={play} onSettings={() => (showSettings = true)}
-         onOpenFile={pickFile} />
+         onOpenFile={pickFile} onMusic={toMusic} />
 {#if secret}
   <SecretRoom bind:this={room} hidden={screen !== "secret"} onPlay={play} onLeave={leaveSecret} />
 {/if}

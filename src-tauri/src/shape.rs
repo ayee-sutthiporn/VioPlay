@@ -28,7 +28,7 @@ use windows_sys::Win32::UI::{
 };
 
 const LIST: &str = "songs";
-const SMALLEST: (f64, f64) = (360.0, 520.0);
+const SMALLEST: (f64, f64) = (360.0, 660.0);
 /// The smallest of the video window, as in tauri.conf.json.
 const SMALLEST_VIDEO: (f64, f64) = (640.0, 360.0);
 /// How near an edge has to come to snap, in logical pixels.
@@ -53,7 +53,7 @@ struct Kept {
 
 impl Default for Kept {
     fn default() -> Self {
-        Kept { width: 420.0, height: 760.0, side: Side::Inside, list_x: 0, list_y: 0, list_width: 420.0, list_height: 560.0, head: 330.0 }
+        Kept { width: 420.0, height: 860.0, side: Side::Inside, list_x: 0, list_y: 0, list_width: 420.0, list_height: 560.0, head: 330.0 }
     }
 }
 
@@ -216,7 +216,7 @@ fn window(app: &AppHandle) -> Option<WebviewWindow> {
 }
 
 /// Shows the list's window where it was left.
-fn show(app: &AppHandle) {
+pub fn show(app: &AppHandle) {
     let shape = app.state::<Shape>();
     let kept = shape.kept();
     if !kept.side.apart() || !shape.music() {

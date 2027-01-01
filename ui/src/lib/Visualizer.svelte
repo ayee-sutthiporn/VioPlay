@@ -4,8 +4,8 @@
   import type { Waves } from "./bars";
   import { advance, atRest, moving, paint, type Colour, type Style } from "./visualizer";
 
-  let { style, colour, data, playing, time, length, onClick, onMenu }:
-    { style: Style; colour: Colour; data: Waves | null; playing: boolean; time: number; length: number;
+  let { style, colour, tint, data, playing, time, length, onClick, onMenu }:
+    { style: Style; colour: Colour; tint: readonly string[]; data: Waves | null; playing: boolean; time: number; length: number;
       onClick: (at: number) => void; onMenu: (x: number, y: number) => void } = $props();
 
   let canvas: HTMLCanvasElement;
@@ -19,14 +19,14 @@
   const still = $derived(playing ? -1 : time);
 
   $effect(() => {
-    const scene = { style, colour, data, playing, total: length };
+    const scene = { style, colour, tint, data, playing, total: length };
     still; width; height; // drawn again when any of these change
     let last = performance.now(), frame = 0;
     const draw = (now: number) => {
       const ms = reported.ms + (scene.playing ? Math.min(now - reported.at, 500) : 0);
       motion = advance(motion, scene.data, ms, scene.playing, Math.min(0.1, (now - last) / 1000));
       last = now;
-      paint(canvas, { style: scene.style, colour: scene.colour, motion, peaks: scene.data?.peaks ?? null,
+      paint(canvas, { style: scene.style, colour: scene.colour, tint: scene.tint, motion, peaks: scene.data?.peaks ?? null,
                       played: scene.total ? Math.min(1, ms / scene.total) : 0 });
       // paused, the waves sink and then nothing is drawn any more
       if (scene.playing || (scene.style !== "track" && moving(motion))) frame = requestAnimationFrame(draw);
@@ -43,15 +43,16 @@
     e.preventDefault();
     onMenu(e.clientX, e.clientY);
   }
-  const hint = $derived(style === "track" ? "คลิกเพื่อเลื่อนไปยังจุดนั้น · คลิกขวาเลือกแบบและสี" : "คลิกเปลี่ยนแบบคลื่น · คลิกขวาเลือกแบบและสี");
+  const hint = $derived(style === "track" ? "คลิกเพื่อเลื่อนไปยังจุดนั้น · คลิกขวาเลือกแบบและสี" : "คลิกขวาเลือกแบบและสี");
 </script>
 
-<button class="visualizer" title={t(hint)} aria-label={t(hint)} onclick={click} oncontextmenu={menu}
+<button class={["visualizer", { track: style === "track" }]} title={t(hint)} aria-label={t(hint)} onclick={click} oncontextmenu={menu}
         bind:clientWidth={width} bind:clientHeight={height}>
   <canvas bind:this={canvas}></canvas>
 </button>
 
 <style>
+  .visualizer:not(.track) { cursor: default; }
   .visualizer { display: block; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; background: transparent; cursor: pointer; }
   canvas { display: block; width: 100%; height: 100%; pointer-events: none; }
 </style>

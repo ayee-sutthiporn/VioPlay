@@ -68,6 +68,8 @@ pub struct Snapshot {
     pub path: String,
     pub shuffle: bool,
     pub repeat: String,
+    /// The playlist being played; empty when the songs are those of a folder.
+    pub list: String,
 }
 
 pub struct Player<E: Engine> {
@@ -94,6 +96,8 @@ pub struct Player<E: Engine> {
     pause_again: bool,
     /// The positions in `files`, in the order they are played.
     order: Vec<usize>,
+    /// The playlist `files` came from, when not from the folder.
+    listed: Option<String>,
     /// Where the shuffling starts from; the app gives a different one each run.
     pub seed: u64,
 }
@@ -104,13 +108,51 @@ impl<E: Engine> Player<E> {
         Player {
             engine, settings, prefs, history, files: Vec::new(), current: None, chosen_from: (0, 0),
             audio_id: None, subtitle_id: -1, ended: false, saved_at: 0, delays: (0, 0), added: false,
-            subtitle_store: None, ai_last: false, pause_again: false, order: Vec::new(), seed: 0,
+            subtitle_store: None, ai_last: false, pause_again: false, order: Vec::new(), seed: 0, listed: None,
         }
     }
 
     pub fn open(&mut self, path: &Path, now_ms: u64) {
         self.remember();
+        self.listed = None;
         let files = playlist::videos_beside(path);
+        self.start(path, files, now_ms);
+    }
+
+    /// Plays a playlist from one of its songs.
+    pub fn open_list(&mut self, name: &str, files: Vec<PathBuf>, path: &Path, now_ms: u64) {
+        self.remember();
+        self.listed = Some(name.to_string());
+        self.start(path, files, now_ms);
+        self.arrange(now_ms);
+    }
+
+    /// Another file of what is already queued: a playlist stays as it is, a folder is read again.
+    fn goto(&mut self, path: &Path, now_ms: u64) {
+        if self.listed.is_some() {
+            self.remember();
+            let files = self.files.clone();
+            self.start(path, files, now_ms);
+        } else {
+            self.open(path, now_ms);
+        }
+    }
+
+    /// The playlist being played changed: the queue follows it, the song goes on.
+    pub fn requeue(&mut self, name: &str, files: Vec<PathBuf>, now_ms: u64) {
+        if self.listed.as_deref() == Some(name) {
+            self.files = files;
+            self.arrange(now_ms);
+        }
+    }
+
+    pub fn relist(&mut self, old: &str, new: &str) {
+        if self.listed.as_deref() == Some(old) {
+            self.listed = Some(new.to_string());
+        }
+    }
+
+    fn start(&mut self, path: &Path, files: Vec<PathBuf>, now_ms: u64) {
         // a song starts from the top: going on where it broke off is for films
         let start = if playlist::is_audio(path) { 0 } else { self.history.start_ms(path, 0, self.settings.auto_resume) };
         self.current = Some(path.to_path_buf());
@@ -183,7 +225,7 @@ impl<E: Engine> Player<E> {
     /// The song or episode picked from the list.
     pub fn jump(&mut self, index: usize, now_ms: u64) {
         if let Some(path) = self.files.get(index).cloned() {
-            self.open(&path, now_ms);
+            self.goto(&path, now_ms);
             self.arrange(now_ms);
         }
     }
@@ -272,7 +314,7 @@ impl<E: Engine> Player<E> {
             State::Paused => self.engine.set_paused(false),
             State::Ended => {
                 if let Some(path) = self.current.clone() {
-                    self.open(&path, self.saved_at);
+                    self.goto(&path, self.saved_at);
                 }
             }
             _ => {}
@@ -333,13 +375,16 @@ impl<E: Engine> Player<E> {
 
     pub fn step(&mut self, offset: i32, now_ms: u64) {
         if let Some(path) = self.neighbour(offset) {
-            self.open(&path, now_ms);
+            self.goto(&path, now_ms);
         }
     }
 
     fn neighbour(&self, offset: i32) -> Option<PathBuf> {
         let current = self.current.as_ref()?;
-        let index = self.files.iter().position(|f| f == current)?;
+        let Some(index) = self.files.iter().position(|f| f == current) else {
+            // taken out of the playlist while it played: on from either end
+            return if offset > 0 { self.files.first() } else { self.files.last() }.cloned();
+        };
         let mut at = self.order.iter().position(|&i| i == index)? as i64 + offset as i64;
         if self.music() && self.prefs.repeat != "off" {
             at = at.rem_euclid(self.order.len() as i64);
@@ -362,6 +407,7 @@ impl<E: Engine> Player<E> {
         self.engine.stop();
         self.current = None;
         self.files.clear();
+        self.listed = None;
     }
 
     fn apply_tracks(&mut self) {
@@ -429,7 +475,7 @@ impl<E: Engine> Player<E> {
                 }
             } else if self.prefs.repeat == "one" {
                 if let Some(path) = self.current.clone() {
-                    self.open(&path, now_ms);
+                    self.goto(&path, now_ms);
                 }
             } else {
                 self.step(1, now_ms);
@@ -465,6 +511,7 @@ impl<E: Engine> Player<E> {
             chapters: self.engine.chapters(),
             music: self.music(),
             path: self.current.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
+            list: self.listed.clone().unwrap_or_default(),
             shuffle: self.prefs.shuffle,
             repeat: self.prefs.repeat.clone(),
         }
@@ -513,6 +560,25 @@ mod tests {
             fs::write(song, b"x").unwrap();
         }
         (dir, songs)
+    }
+
+    #[test]
+    fn a_playlist_keeps_its_own_order_until_a_file_is_opened() {
+        let (_dir, songs) = album(4);
+        let mut p = player();
+        let list = vec![songs[2].clone(), songs[0].clone()];
+        p.open_list("mine", list.clone(), &songs[2], 0);
+        assert_eq!(p.tick(0).list, "mine");
+        assert_eq!(end(&mut p), "01.mp3");
+        p.step(1, 0); // repeat is off: the list ends here
+        assert_eq!(p.current(), Some(songs[0].as_path()));
+        p.jump(0, 0);
+        assert_eq!(p.files(), list);
+        p.requeue("mine", vec![songs[0].clone(), songs[1].clone()], 0);
+        p.step(1, 0); // the song that was taken out goes on to the first
+        assert_eq!(p.current(), Some(songs[0].as_path()));
+        p.open(&songs[3], 0);
+        assert_eq!((p.files().len(), p.tick(0).list), (4, String::new()));
     }
 
     fn end(p: &mut Player<Fake>) -> String {

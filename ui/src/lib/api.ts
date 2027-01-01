@@ -10,7 +10,7 @@ export interface Snapshot {
   playlist_open: boolean; playlist_width: number; fullscreen: boolean; maximized: boolean; error: string | null;
   max_volume: number; aspect: string; adjust: number[]; picture_mode: string; audio_mode: string;
   hdr_to_sdr: boolean; hdr: boolean; subtitle_delay_ms: number; audio_delay_ms: number; chapters: number[];
-  music: boolean; path: string; shuffle: boolean; repeat: "off" | "all" | "one";
+  music: boolean; path: string; shuffle: boolean; repeat: "off" | "all" | "one"; list: string;
 }
 export interface Settings {
   language: string;
@@ -31,7 +31,7 @@ export const empty: Snapshot = {
   playlist_open: false, playlist_width: 340, fullscreen: false, maximized: false, error: null,
   max_volume: 100, aspect: "auto", adjust: [1, 1, 1, 1], picture_mode: "standard", audio_mode: "normal",
   hdr_to_sdr: false, hdr: false, subtitle_delay_ms: 0, audio_delay_ms: 0, chapters: [],
-  music: false, path: "", shuffle: false, repeat: "off",
+  music: false, path: "", shuffle: false, repeat: "off", list: "",
 };
 
 export const rates = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2];

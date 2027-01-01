@@ -22,7 +22,7 @@ use vioplay_core::{
 };
 use vioplay_core::settings::EngineOptions;
 use vioplay_vlc::{AudioDevice, VlcEngine};
-use crate::secret::Room;
+use crate::{playlists::Lists, secret::Room};
 
 type Action = Box<dyn FnOnce(&mut Player<VlcEngine>, u64) + Send>;
 
@@ -98,6 +98,7 @@ impl Session {
             // so that shuffling differs from run to run
             player.seed = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_nanos() as u64);
             let clock = Instant::now();
+            let mut heard = String::new();
             loop {
                 let message = rx.recv_timeout(Duration::from_millis(200));
                 let now = clock.elapsed().as_millis() as u64;
@@ -116,6 +117,10 @@ impl Session {
                 if snapshot.save {
                     write(&data, &player);
                 }
+                if snapshot.music && snapshot.path != heard {
+                    heard.clone_from(&snapshot.path);
+                    app.state::<Lists>().heard(&heard, &snapshot.list);
+                }
                 if let Ok(mut listed) = listed.lock() {
                     listed.clone_from(&player.files().to_vec());
                 }
@@ -128,6 +133,9 @@ impl Session {
                     error: None,
                     snapshot,
                 };
+                if crate::mini::shown(&app) {
+                    let _ = app.emit_to(crate::mini::LABEL, "snapshot", view.clone());
+                }
                 let _ = app.emit_to("controls", "snapshot", view);
             }
         });
@@ -141,7 +149,7 @@ impl Session {
         }
     }
 
-    fn send(&self, action: impl FnOnce(&mut Player<VlcEngine>, u64) + Send + 'static) {
+    pub(crate) fn send(&self, action: impl FnOnce(&mut Player<VlcEngine>, u64) + Send + 'static) {
         if let Some(tx) = &self.tx {
             let _ = tx.send(Message::Do(Box::new(action)));
         }
@@ -429,6 +437,19 @@ pub fn close_player(session: State<Session>) {
         player.close();
         write(&data_folder(), player);
     });
+}
+
+/// The songs of the queue, so that one of them can be put in a playlist.
+#[tauri::command]
+pub fn queue_paths(session: State<Session>) -> Vec<PathBuf> {
+    session.files.lock().map(|f| f.clone()).unwrap_or_default()
+}
+
+/// Lengths of the songs of a playlist that is not being played.
+#[tauri::command]
+pub async fn song_lengths(session: State<'_, Session>, room: State<'_, Room>, paths: Vec<PathBuf>) -> Result<Vec<Option<i64>>, String> {
+    let paths = paths.into_iter().map(|p| if playlist::is_audio(&p) && room.allows(&p) { p } else { PathBuf::new() });
+    session.read_lengths(paths.collect()).await
 }
 
 /// Lengths of the files in the playlist.

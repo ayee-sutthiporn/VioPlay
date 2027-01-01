@@ -2,6 +2,28 @@
 
 แต่ละหัวข้อคือข้อความที่ผู้ใช้เห็นตอนแอปแจ้งว่ามีรุ่นใหม่ เขียนหัวข้อของรุ่นนั้นก่อนรัน `scripts\release.ps1` โดยแยก `### th` `### en` `### zh` แอปจะแสดงภาษาที่ผู้ใช้เลือก
 
+## 0.10.0
+### th
+- หน้าเพลงดีไซน์ใหม่ สีเปลี่ยนตามปกของแต่ละเพลง ปกใหญ่ และรายการเพลงแสดงชื่อศิลปิน
+- เพลย์ลิสต์: สร้างและตั้งชื่อเองได้ เพิ่มเพลงจากคลิกขวา ปุ่มเพิ่มเพลง หรือลากไฟล์มาวาง
+- มินิเพลเยอร์ลอยอยู่บนหน้าต่างอื่น เลือกได้ระหว่างแถบเล็กกับลูกแก้วกลม
+- ปุ่ม “เพลง” บนหน้าหลัก เล่นต่อจากเพลงหรือเพลย์ลิสต์ล่าสุด
+- คลิกที่คลื่นเพลงไม่เปลี่ยนแบบแล้ว เลือกแบบและสีจากคลิกขวา
+
+### en
+- A new music page in the colours of each song's cover, with a large cover and the artist in the song list
+- Playlists you make and name, filled from the right-click menu, the add button or by dropping files
+- A mini player that floats over other windows, as a small bar or a round bubble
+- A Music button on the main page that goes on with the last song or playlist
+- Clicking the waves no longer changes their style; right-click to choose style and colour
+
+### zh
+- 全新音乐界面：颜色随每首歌的封面变化，封面更大，歌曲列表显示歌手
+- 播放列表：可自行创建和命名，通过右键菜单、添加按钮或拖放文件添加歌曲
+- 悬浮在其他窗口之上的迷你播放器，可选小条或圆形悬浮球
+- 主页新增“音乐”按钮，继续播放上次的歌曲或播放列表
+- 点击波形不再切换样式，右键选择样式和颜色
+
 ## 0.9.0
 ### th
 - เครื่องเล่นเพลง: เปิดไฟล์เสียง (mp3, flac, m4a, aac, wav, ogg, opus, wma) แล้วได้หน้าต่างแนวตั้ง มีปก คลื่นตามจังหวะเพลง 5 แบบ 6 สี และรายการเพลงในโฟลเดอร์ สุ่มและเล่นซ้ำได้ ลากรายการเพลงแยกเป็นหน้าต่างติดข้างได้ และเลือกให้ VioPlay เปิดไฟล์เพลงได้ในตั้งค่า

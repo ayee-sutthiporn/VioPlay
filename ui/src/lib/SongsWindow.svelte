@@ -7,10 +7,25 @@
   import { setLanguage } from "./i18n.svelte";
   import { action } from "./keys";
   import SongList from "./SongList.svelte";
+  import { plain, tintOf, type Tint } from "./tint";
+  import type { TrackInfo } from "./api";
 
   let view = $state<Snapshot>(empty);
   let step = 5;
   const edges = ["North", "South", "East", "West", "NorthEast", "NorthWest", "SouthEast", "SouthWest"] as const;
+
+  const path = $derived(view.path);
+  let tint = $state.raw<Tint>(plain);
+  // the same colours as the player's
+  $effect(() => {
+    const song = path;
+    if (!song) return;
+    send("track_info", { path: song }).then(async (found) => {
+      const cover = (found as TrackInfo).cover;
+      const next = cover ? await tintOf(cover) : plain;
+      if (song === path) tint = next;
+    });
+  });
 
   // the language may have been changed since this window was made
   function read() {
@@ -22,7 +37,7 @@
   }
 
   function keydown(e: KeyboardEvent) {
-    if (e.altKey) return;
+    if (e.altKey || e.target instanceof HTMLInputElement) return;
     const found = action(e.code, e.ctrlKey, step);
     if (!found || (e.code.endsWith("Enter") && (e.target as HTMLElement).closest?.("button"))) return;
     const [command, args] = found;
@@ -41,7 +56,7 @@
 
 <svelte:window onkeydown={keydown} onfocus={read} oncontextmenu={(e) => e.preventDefault()} />
 
-<div class="window">
+<div class="window" style:--a={tint[0]}>
   <SongList {view} apart />
 </div>
 {#each edges as edge}
@@ -51,7 +66,7 @@
 
 <style>
   .window { position: fixed; inset: 0; display: flex; flex-direction: column; border: 1px solid #3a365a; background: #14122a; color-scheme: dark; }
-  .window :global(.heading) { margin-top: 0; border-top: 0; border-bottom: 1px solid #2c2850; padding-top: 4px; padding-bottom: 2px; }
+  .window :global(.heading) { border-bottom: 1px solid #2c2850; }
   .window :global(.songs) { padding-top: 4px; }
   .edge { position: fixed; z-index: 11; }
   .North, .South { left: 8px; right: 8px; height: 4px; cursor: ns-resize; }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BANDS, WAVE, decode, pictureAt, settle } from "./bars";
-import { advance, after, atRest, known, moving, resample, styles, type Style } from "./visualizer";
+import { advance, atRest, known, moving, resample } from "./visualizer";
 import { isMedia } from "./media";
 
 const two = new Uint8Array(BANDS * 2).fill(10, 0, BANDS).fill(20, BANDS);
@@ -25,11 +25,6 @@ describe("bars", () => {
 });
 
 describe("visualizer", () => {
-  it("goes round the styles on every click", () => {
-    let style = styles[0][0] as Style;
-    const seen = styles.map(() => (style = after(style)));
-    expect(seen).toEqual(["mirror", "line", "circle", "track", "off", "bars"]);
-  });
   it("forgets a choice that is no longer offered", () => {
     expect(known("blue", ["purple", "blue"], "purple")).toBe("blue");
     expect(known("beige", ["purple", "blue"], "purple")).toBe("purple");

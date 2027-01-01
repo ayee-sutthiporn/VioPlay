@@ -1,19 +1,19 @@
 <script lang="ts">
-  // The face of the app while a song plays: tall, the song on top with the bars moving to it, the folder's songs below.
-  // With the list pulled out into its own window, only the top is left.
+  // The face of the app while a song plays: tall, in the colours of the song's cover, the song on top with the waves
+  // moving to it and the song lists below. With the list pulled out into its own window, only the top is left.
   import { onMount } from "svelte";
   import { listen } from "@tauri-apps/api/event";
   import { t } from "./i18n.svelte";
   import { clock, send, type Snapshot, type TrackInfo } from "./api";
   import { decode, type Waves } from "./bars";
-  import { after, colours, known, styles, type Colour, type Style } from "./visualizer";
+  import { colours, known, styles, type Colour, type Style } from "./visualizer";
   import Visualizer from "./Visualizer.svelte";
   import WaveMenu from "./WaveMenu.svelte";
   import Icon from "./Icon.svelte";
   import SongList from "./SongList.svelte";
+  import { plain, tintOf, type Tint } from "./tint";
 
-  let { view, step, onHome, onOpen, onSettings }:
-    { view: Snapshot; step: number; onHome: () => void; onOpen: () => void; onSettings: () => void } = $props();
+  let { view, step, onOpen, onSettings }: { view: Snapshot; step: number; onOpen: () => void; onSettings: () => void } = $props();
 
   // read from the snapshot through these, so that the work below runs only when the song changes
   const path = $derived(view.path);
@@ -21,12 +21,12 @@
 
   let info = $state<TrackInfo | null>(null);
   let waves = $state.raw<Waves | null>(null);
-  let style = $state<Style>(known(localStorage.getItem("vioplay.wave.style"), styles.map(([id]) => id), "bars"));
-  let colour = $state<Colour>(known(localStorage.getItem("vioplay.wave.colour"), colours.map((c) => c.id), "purple"));
+  let style = $state<Style>(known(localStorage.getItem("vioplay.music.wave"), styles.map(([id]) => id), "mirror"));
+  let colour = $state<Colour>(known(localStorage.getItem("vioplay.music.colour"), colours.map((c) => c.id), "cover"));
   let choosing = $state<{ x: number; y: number } | null>(null);
   $effect(() => {
-    localStorage.setItem("vioplay.wave.style", style);
-    localStorage.setItem("vioplay.wave.colour", colour);
+    localStorage.setItem("vioplay.music.wave", style);
+    localStorage.setItem("vioplay.music.colour", colour);
   });
   let apart = $state(false);
   let headHeight = $state(0);
@@ -49,6 +49,13 @@
       if (song === path && sent) waves = { bars: decode(sent.bars), wave: decode(sent.wave), peaks: decode(sent.peaks) };
     });
   });
+  const cover = $derived(info?.cover ?? null);
+  let tint = $state.raw<Tint>(plain);
+  $effect(() => {
+    const picture = cover;
+    if (!picture) return void (tint = plain);
+    tintOf(picture).then((found) => { if (picture === cover) tint = found; });
+  });
   onMount(() => {
     const stop = listen<boolean>("songs-apart", (e) => (apart = e.payload));
     send("songs_apart").then((found) => (apart = found as boolean));
@@ -59,33 +66,33 @@
     if (headHeight) send("fit_player", { height: 32 + headHeight + 10 });
   });
 
-  /** A click goes on to the next style, except on the whole track's outline, where it moves through the song. */
+  /** Only the whole track's outline answers a click: it moves through the song. Styles are chosen from the right-click menu. */
   function touch(at: number) {
     if (style === "track") send("seek_to", { ms: Math.round(Math.min(1, Math.max(0, at)) * view.length_ms) });
-    else style = after(style);
   }
 
   const repeats = { off: ["all", "เล่นซ้ำ: ปิด"], all: ["one", "เล่นซ้ำ: ทั้งหมด"], one: ["off", "เล่นซ้ำ: เพลงเดียว"] } as const;
 </script>
 
-<div class="music">
+<div class="music" style:--a={tint[0]} style:--b={tint[1]} style:--c={tint[2]}>
+  <div class="glow"></div>
   <div class="head" bind:offsetHeight={headHeight}>
   <div class="top">
-    <button class="home" onclick={onHome}><Icon name="left" size={18} />{t("หน้าหลัก")}</button>
     <span class="space"></span>
+    <button title={t("ย่อเป็นมินิเพลเยอร์")} aria-label={t("ย่อเป็นมินิเพลเยอร์")} onclick={(e) => { send("mini_open"); release(e); }}><Icon name="mini" /></button>
     <button title={t("เปิดไฟล์")} onclick={(e) => { onOpen(); release(e); }}><Icon name="folder-open" /></button>
     <button title={`${t("ตั้งค่า")} (Ctrl + ,)`} onclick={(e) => { onSettings(); release(e); }}><Icon name="settings" /></button>
   </div>
 
   {#snippet waveform()}
-    <Visualizer {style} {colour} data={waves} {playing} time={view.time_ms} length={view.length_ms} onClick={touch}
+    <Visualizer {style} {colour} {tint} data={waves} {playing} time={view.time_ms} length={view.length_ms} onClick={touch}
                 onMenu={(x, y) => (choosing = { x, y })} />
   {/snippet}
 
   <div class="song">
     <div class={["art", { round: style === "circle" }]}>
       <div class="cover">
-        {#if info?.cover}<img src={info.cover} alt="" />{:else}<Icon name="notes" size={style === "circle" ? 36 : 44} />{/if}
+        {#if info?.cover}<img src={info.cover} alt="" />{:else}<Icon name="notes" size={style === "circle" ? 44 : 64} />{/if}
       </div>
       {#if style === "circle"}<div class="ring">{@render waveform()}</div>{/if}
     </div>
@@ -136,7 +143,7 @@
 
   </div>
 
-  {#if !apart}<SongList {view} {apart} />{/if}
+  {#if !apart}<div class="panel-list"><SongList {view} {apart} /></div>{/if}
 </div>
 
 {#if choosing}
@@ -145,35 +152,39 @@
 {/if}
 
 <style>
-  .music { position: fixed; inset: var(--top, 32px) 0 0; display: flex; flex-direction: column; background: #14122a; color-scheme: dark; }
-  .head { display: flex; flex: none; flex-direction: column; }
-  .top, .song, .seek, .controls, .loud { display: flex; flex: none; align-items: center; gap: 10px; padding: 0 16px; }
-  .top { gap: 4px; padding: 8px 8px 0; }
-  .space { flex: 1; }
+  .music { position: fixed; inset: var(--top, 32px) 0 0; display: flex; flex-direction: column; overflow: hidden; background: #120f1e; color-scheme: dark; }
+  /* the cover's colours, soft behind the upper half */
+  .glow { position: absolute; top: -80px; right: -80px; left: -80px; height: 580px; opacity: 0.5; filter: blur(36px); pointer-events: none;
+          background: radial-gradient(circle at 28% 34%, var(--a), transparent 52%), radial-gradient(circle at 76% 46%, var(--b), transparent 55%),
+                      radial-gradient(circle at 50% 78%, var(--c), transparent 50%); }
+  .head { position: relative; display: flex; flex: none; flex-direction: column; width: 100%; max-width: 460px; align-self: center; padding-bottom: 8px; }
+  .top, .seek, .controls, .loud { display: flex; flex: none; align-items: center; gap: 10px; padding: 0 20px; }
+  .top { position: absolute; z-index: 1; top: 6px; right: 0; gap: 2px; padding: 0 8px; }
   button { display: grid; place-items: center; border: 0; border-radius: 17px; min-width: 34px; height: 34px; padding: 0 6px; color: #fff; background: transparent; cursor: pointer; }
-  button:hover { background: rgba(255, 255, 255, 0.12); }
-  .home { display: inline-flex; align-items: center; gap: 6px; padding: 0 12px 0 8px; }
-  .song { gap: 14px; padding-top: 4px; }
-  .cover { display: grid; place-items: center; flex: none; width: 84px; height: 84px; border-radius: 14px; overflow: hidden; background: #26223f; color: #b98cff; }
+  button:hover { background: rgba(255, 255, 255, 0.14); }
+  .song { display: flex; flex: none; flex-direction: column; align-items: center; gap: 10px; padding: 18px 20px 0; }
+  .cover { display: grid; place-items: center; flex: none; width: 160px; height: 160px; border-radius: 24px; overflow: hidden; color: #fff;
+           background: linear-gradient(160deg, var(--a), var(--b)); box-shadow: 0 20px 44px rgba(0, 0, 0, 0.55); }
   .cover img { width: 100%; height: 100%; object-fit: cover; }
   .art { position: relative; flex: none; }
-  .art.round { display: grid; place-items: center; width: 128px; height: 128px; margin: -4px 0; }
-  .round .cover { width: 76px; height: 76px; border-radius: 50%; }
+  .art.round { display: grid; place-items: center; width: 184px; height: 184px; margin: -8px 0; }
+  .round .cover { width: 112px; height: 112px; border-radius: 50%; }
   .ring { position: absolute; inset: 0; }
-  .about { min-width: 0; }
-  .title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; font-size: 17px; font-weight: 700; }
-  .under { margin-top: 4px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; opacity: 0.7; }
-  .waves { flex: none; height: 54px; margin: 8px 16px 2px; }
+  .about { width: 100%; min-width: 0; text-align: center; }
+  .title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 21px; font-weight: 700; }
+  .under { min-height: 20px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; opacity: 0.7; font-size: 13px; }
+  .waves { flex: none; height: 50px; margin: 6px 24px 4px; }
   .silent { align-self: center; height: 22px; margin: 6px 0 2px; font-size: 12px; opacity: 0.5; }
-  .time { font-variant-numeric: tabular-nums; font-size: 13px; }
-  .controls { justify-content: center; gap: 14px; padding-top: 4px; }
-  .controls button { min-width: 40px; height: 40px; border-radius: 20px; }
-  .controls .on { color: #b98cff; background: rgba(124, 92, 255, 0.22); }
-  .controls .main { width: 50px; height: 50px; border-radius: 25px; background: linear-gradient(90deg, #7c5cff, #4f8cff); }
-  .loud { padding-top: 2px; }
-  .number { width: 26px; text-align: right; font-size: 13px; }
+  .time { font-variant-numeric: tabular-nums; font-size: 12px; opacity: 0.75; }
+  .controls { justify-content: center; gap: 16px; padding-top: 4px; }
+  .controls button { min-width: 42px; height: 42px; border-radius: 21px; }
+  .controls .on { color: var(--a); background: color-mix(in srgb, var(--a) 22%, transparent); }
+  .controls .main { width: 56px; height: 56px; border-radius: 28px; color: #14101f; background: #fff; box-shadow: 0 6px 24px color-mix(in srgb, var(--a) 55%, transparent); }
+  .loud { padding: 2px 52px 0; }
+  .number { width: 26px; text-align: right; font-size: 12px; opacity: 0.75; }
   input { flex: 1; min-width: 0; appearance: none; height: 16px; margin: 0; background: transparent; cursor: pointer; }
   input::-webkit-slider-runnable-track { height: 5px; border-radius: 3px;
-    background: linear-gradient(90deg, #7c5cff, #4f8cff) 0 / var(--fill) 100% no-repeat, rgba(255, 255, 255, 0.18); }
+    background: linear-gradient(90deg, var(--a), var(--b)) 0 / var(--fill) 100% no-repeat, rgba(255, 255, 255, 0.18); }
   input::-webkit-slider-thumb { appearance: none; width: 13px; height: 13px; margin-top: -4px; border-radius: 50%; background: #fff; }
+  .panel-list { position: relative; display: flex; flex: 1; min-height: 0; flex-direction: column; border-radius: 22px 22px 0 0; background: rgba(12, 10, 21, 0.86); }
 </style>

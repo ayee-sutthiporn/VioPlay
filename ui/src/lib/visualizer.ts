@@ -7,6 +7,7 @@ export const styles = [
 export type Style = (typeof styles)[number][0];
 
 export const colours = [
+  { id: "cover", name: "ตามปกเพลง", stops: ["#ff9d7a", "#b6a0ff"] }, // replaced by the colours of the cover
   { id: "purple", name: "ม่วง", stops: ["#7c5cff", "#b98cff"] },
   { id: "blue", name: "น้ำเงิน", stops: ["#3b82f6", "#7dd3fc"] },
   { id: "green", name: "เขียว", stops: ["#10b981", "#86efac"] },
@@ -19,9 +20,6 @@ export type Colour = (typeof colours)[number]["id"];
 /** What was chosen before, if it is still on offer. */
 export const known = <T extends string>(value: string | null, offered: readonly T[], otherwise: T): T =>
   offered.includes(value as T) ? (value as T) : otherwise;
-
-/** The next style on a click. */
-export const after = (style: Style): Style => styles[(styles.findIndex(([id]) => id === style) + 1) % styles.length][0];
 
 /** The outline squeezed or stretched to `count` points, keeping the loudest of each stretch. */
 export function resample(peaks: ArrayLike<number>, count: number): number[] {
@@ -51,9 +49,9 @@ export function advance(motion: Motion, data: Waves | null, ms: number, playing:
 
 export const moving = (motion: Motion) => motion.swing > 0 || motion.heights.some((h) => h > 0);
 
-export interface Scene { style: Style; colour: Colour; motion: Motion; peaks: Uint8Array | null; played: number }
+export interface Scene { style: Style; colour: Colour; motion: Motion; peaks: Uint8Array | null; played: number; tint: readonly string[] }
 
-export function paint(canvas: HTMLCanvasElement, { style, colour, motion, peaks, played }: Scene) {
+export function paint(canvas: HTMLCanvasElement, { style, colour, motion, peaks, played, tint }: Scene) {
   const scale = window.devicePixelRatio;
   const width = Math.round(canvas.clientWidth * scale), height = Math.round(canvas.clientHeight * scale);
   if (canvas.width !== width || canvas.height !== height) [canvas.width, canvas.height] = [width, height];
@@ -61,9 +59,9 @@ export function paint(canvas: HTMLCanvasElement, { style, colour, motion, peaks,
   pen.clearRect(0, 0, width, height);
   if (!width || !height) return;
 
-  const stops: readonly string[] = (colours.find((c) => c.id === colour) ?? colours[0]).stops;
+  const stops: readonly string[] = colour === "cover" ? tint : (colours.find((c) => c.id === colour) ?? colours[0]).stops;
   // the mixed colours run across, the single ones from the foot upwards
-  const shade = colour === "rainbow" ? pen.createLinearGradient(0, 0, width, 0) : pen.createLinearGradient(0, height, 0, 0);
+  const shade = colour === "rainbow" || colour === "cover" ? pen.createLinearGradient(0, 0, width, 0) : pen.createLinearGradient(0, height, 0, 0);
   stops.forEach((stop, i) => shade.addColorStop(i / (stops.length - 1), stop));
   pen.fillStyle = pen.strokeStyle = shade;
 
